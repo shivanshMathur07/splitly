@@ -159,6 +159,16 @@ UPDATE groups SET invite_expires_at = to_char((now() AT TIME ZONE 'UTC') + inter
   WHERE invite_expires_at IS NULL;
 `,
   },
+  {
+    // Additive: indexes for lookups that previously scanned (primary keys lead with the other column).
+    version: 5,
+    name: "performance indexes",
+    sql: `
+CREATE INDEX IF NOT EXISTS idx_group_members_user ON group_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_activity_users_user ON activity_users(user_id, activity_id);
+CREATE INDEX IF NOT EXISTS idx_activities_group ON activities(group_id, id);
+`,
+  },
 ];
 
 // Category tree: 6 parents, original names and emoji icons.

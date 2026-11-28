@@ -8,7 +8,8 @@ import { Empty } from "@/components/ui";
 export default async function GroupsPage() {
   const user = await requireUser();
   const groups = await svc.listGroups(user.id);
-  const nets = new Map(await Promise.all(groups.map(async (g) => [g.id, await svc.groupNetForUser(g.id, user.id)] as const)));
+  const balances = await svc.groupBalancesMany(groups.map((g) => g.id));
+  const nets = new Map(groups.map((g) => [g.id, svc.netForUser(balances.get(g.id) ?? [], user.id)] as const));
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <div className="flex items-center justify-between gap-3">

@@ -9,8 +9,7 @@ import { SheetButton } from "@/components/bottom-sheet";
 
 export default async function FriendsPage() {
   const user = await requireUser();
-  const friends = await svc.listFriends(user.id);
-  const fb = await svc.friendBalances(user.id);
+  const [friends, fb] = await Promise.all([svc.listFriends(user.id), svc.friendBalances(user.id)]);
   const inviteForm = (
     <ActionForm action={addFriendAction} submitLabel="Send invite" submitClassName="btn w-full sm:w-auto">
       <input name="name" placeholder="Name (optional)" className="input" autoComplete="off" />

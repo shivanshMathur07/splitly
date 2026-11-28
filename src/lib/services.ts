@@ -65,13 +65,32 @@ export async function upiProfiles(ids: number[]): Promise<Map<number, UpiProfile
   return out;
 }
 
+/** "?, ?, ?" for an IN (…) list. */
+const qs = (n: number) => Array.from({ length: n }, () => "?").join(", ");
+
 export async function makeFriends(a: number, b: number) {
-  if (a === b) return;
-  await run("INSERT INTO friendships (user_id, friend_id) VALUES (?, ?), (?, ?) ON CONFLICT DO NOTHING", a, b, b, a);
+  await makeFriendsMany(a, [b]);
+}
+
+/** Make `userId` mutual friends with every id in `others` in one statement (self is skipped). */
+export async function makeFriendsMany(userId: number, others: Iterable<number>) {
+  const ids = [...new Set(others)].filter((o) => o !== userId);
+  if (!ids.length) return;
+  const params: number[] = [];
+  for (const o of ids) params.push(userId, o, o, userId);
+  await run(`INSERT INTO friendships (user_id, friend_id) VALUES ${ids.map(() => "(?, ?), (?, ?)").join(", ")} ON CONFLICT DO NOTHING`, ...params);
 }
 
 export async function areFriends(a: number, b: number) {
   return Boolean(await get("SELECT 1 FROM friendships WHERE user_id = ? AND friend_id = ?", a, b));
+}
+
+/** Which of `ids` are friends of `userId` (one query). */
+export async function friendIdsAmong(userId: number, ids: Iterable<number>): Promise<Set<number>> {
+  const list = [...new Set(ids)];
+  if (!list.length) return new Set();
+  const rows = await all<{ friend_id: number }>(`SELECT friend_id FROM friendships WHERE user_id = ? AND friend_id IN (${qs(list.length)})`, userId, ...list);
+  return new Set(rows.map((r) => Number(r.friend_id)));
 }
 
 export async function listFriends(userId: number): Promise<UserRow[]> {
@@ -92,7 +111,10 @@ export async function logActivity(type: string, actorId: number, summary: string
     opts.expenseId ?? null,
     summary,
   );
-  for (const u of new Set([actorId, ...userIds])) await run("INSERT INTO activity_users (activity_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING", id, u);
+  const users = [...new Set([actorId, ...userIds])];
+  const params: number[] = [];
+  for (const u of users) params.push(id, u);
+  await run(`INSERT INTO activity_users (activity_id, user_id) VALUES ${users.map(() => "(?, ?)").join(", ")} ON CONFLICT DO NOTHING`, ...params);
 }
 
 export interface ActivityRow {
@@ -194,9 +216,16 @@ export async function isMember(groupId: number, userId: number) {
   return Boolean(await get("SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?", groupId, userId));
 }
 
+/** Which of `ids` are members of the group (one query). */
+export async function memberIdsAmong(groupId: number, ids: Iterable<number>): Promise<Set<number>> {
+  const list = [...new Set(ids)];
+  if (!list.length) return new Set();
+  const rows = await all<{ user_id: number }>(`SELECT user_id FROM group_members WHERE group_id = ? AND user_id IN (${qs(list.length)})`, groupId, ...list);
+  return new Set(rows.map((r) => Number(r.user_id)));
+}
+
 export async function getGroupForUser(groupId: number, userId: number): Promise<GroupRow | null> {
-  if (!await isMember(groupId, userId)) return null;
-  return await get<GroupRow>("SELECT * FROM groups WHERE id = ?", groupId) ?? null;
+  return await get<GroupRow>("SELECT g.* FROM groups g JOIN group_members m ON m.group_id = g.id AND m.user_id = ? WHERE g.id = ?", userId, groupId) ?? null;
 }
 
 /** Look up a shareable link. Returns null for unknown tokens; `expired` once its 7 days are up. */
@@ -226,7 +255,7 @@ export async function addMember(groupId: number, userId: number, actorId: number
   return await tx(async () => {
     await run("INSERT INTO group_members (group_id, user_id) VALUES (?, ?)", groupId, userId);
     const members = await groupMembers(groupId);
-    for (const m of members) await makeFriends(m.id, userId);
+    await makeFriendsMany(userId, members.map((m) => m.id));
     const u = (await getUser(userId))!;
     const g = (await get<GroupRow>("SELECT * FROM groups WHERE id = ?", groupId))!;
     const summary = actorId === userId ? `joined "${g.name}"` : `added ${displayName(u)} to "${g.name}"`;
@@ -320,10 +349,12 @@ async function validateExpense(actorId: number, input: ExpenseInput): Promise<Sh
   // everyone involved must be allowed
   const involved = new Set([...ids, ...input.payers.map((p) => p.userId)]);
   if (input.groupId !== null) {
-    if (!await isMember(input.groupId, actorId)) throw new SplitError("You're not in that group");
-    for (const u of involved) if (!await isMember(input.groupId, u)) throw new SplitError("Everyone on the expense must be in the group");
+    const inGroup = await memberIdsAmong(input.groupId, [actorId, ...involved]);
+    if (!inGroup.has(actorId)) throw new SplitError("You're not in that group");
+    for (const u of involved) if (!inGroup.has(u)) throw new SplitError("Everyone on the expense must be in the group");
   } else {
-    for (const u of involved) if (u !== actorId && !await areFriends(actorId, u)) throw new SplitError("You can only split with friends outside a group");
+    const friends = await friendIdsAmong(actorId, [...involved].filter((u) => u !== actorId));
+    for (const u of involved) if (u !== actorId && !friends.has(u)) throw new SplitError("You can only split with friends outside a group");
     if (!involved.has(actorId)) throw new SplitError("You must be part of an expense outside a group");
     if (involved.size < 2) throw new SplitError("Pick at least one friend to split with");
   }
@@ -333,8 +364,10 @@ async function validateExpense(actorId: number, input: ExpenseInput): Promise<Sh
 
 async function writeShares(expenseId: number, shares: ShareRow[]) {
   await run("DELETE FROM expense_shares WHERE expense_id = ?", expenseId);
-  for (const s of shares)
-    await run("INSERT INTO expense_shares (expense_id, user_id, paid_cents, owed_cents) VALUES (?, ?, ?, ?)", expenseId, s.userId, s.paid, s.owed);
+  if (!shares.length) return;
+  const params: number[] = [];
+  for (const s of shares) params.push(expenseId, s.userId, s.paid, s.owed);
+  await run(`INSERT INTO expense_shares (expense_id, user_id, paid_cents, owed_cents) VALUES ${shares.map(() => "(?, ?, ?, ?)").join(", ")}`, ...params);
 }
 
 const splitMeta = (input: ExpenseInput) => JSON.stringify({ participants: input.participants, payers: input.payers, seed: input.seed ?? null });
@@ -357,7 +390,7 @@ export async function createExpense(actorId: number, input: ExpenseInput): Promi
       actorId,
     );
     await writeShares(id, shares);
-    if (input.groupId === null) for (const s of shares) await makeFriends(actorId, s.userId);
+    if (input.groupId === null) await makeFriendsMany(actorId, shares.map((s) => s.userId));
     await logActivity("expense_added", actorId, `added "${input.description.trim()}" (${formatMoney(input.amount, input.currency)})`, shares.map((s) => s.userId), {
       groupId: input.groupId,
       expenseId: id,
@@ -421,13 +454,12 @@ export async function recordPayment(
   if (!Number.isSafeInteger(input.amount) || input.amount <= 0) throw new SplitError("Enter an amount greater than zero");
   if (!isCurrency(input.currency)) throw new SplitError("Unknown currency");
   if (input.groupId !== null) {
-    if (!await isMember(input.groupId, actorId) || !await isMember(input.groupId, input.from) || !await isMember(input.groupId, input.to))
-      throw new SplitError("Both people must be in the group");
+    const inGroup = await memberIdsAmong(input.groupId, [actorId, input.from, input.to]);
+    if (!inGroup.has(actorId) || !inGroup.has(input.from) || !inGroup.has(input.to)) throw new SplitError("Both people must be in the group");
   } else if (![input.from, input.to].includes(actorId) || !await areFriends(input.from, input.to)) {
     throw new SplitError("You can only record payments between you and a friend");
   }
-  const from = (await getUser(input.from))!;
-  const to = (await getUser(input.to))!;
+  const [from, to] = (await Promise.all([getUser(input.from), getUser(input.to)])) as [UserRow, UserRow];
   return await tx(async () => {
     const id = await insert(
       `INSERT INTO expenses (group_id, description, amount_cents, currency, date, category_id, notes, is_payment, split_type, created_by, payment_method)
@@ -457,19 +489,23 @@ export async function recordPayment(
 async function attachShares(rows: ExpenseRow[]): Promise<ExpenseWithShares[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
-  const shareRows = await all<{ expense_id: number; user_id: number; paid_cents: number; owed_cents: number; name: string | null; email: string }>(
-    `SELECT s.expense_id, s.user_id, s.paid_cents, s.owed_cents, u.name, u.email FROM expense_shares s JOIN users u ON u.id = s.user_id
-     WHERE s.expense_id IN (${ids.map(() => "?").join(",")}) ORDER BY s.user_id`,
-    ...ids,
-  );
-  const cats = new Map((await listCategories()).map((c) => [c.id, c]));
+  const creators = [...new Set(rows.map((r) => r.created_by))];
+  const groupIds = [...new Set(rows.map((r) => r.group_id).filter((g): g is number => g !== null))];
+  // independent lookups → one round-trip of latency instead of four
+  const [shareRows, categories, creatorRows, groupRows] = await Promise.all([
+    all<{ expense_id: number; user_id: number; paid_cents: number; owed_cents: number; name: string | null; email: string }>(
+      `SELECT s.expense_id, s.user_id, s.paid_cents, s.owed_cents, u.name, u.email FROM expense_shares s JOIN users u ON u.id = s.user_id
+       WHERE s.expense_id IN (${qs(ids.length)}) ORDER BY s.user_id`,
+      ...ids,
+    ),
+    listCategories(),
+    all<{ id: number; name: string | null; email: string }>(`SELECT id, name, email FROM users WHERE id IN (${qs(creators.length)})`, ...creators),
+    groupIds.length ? all<{ id: number; name: string }>(`SELECT id, name FROM groups WHERE id IN (${qs(groupIds.length)})`, ...groupIds) : Promise.resolve([]),
+  ]);
+  const cats = new Map(categories.map((c) => [c.id, c]));
   const userNames = new Map<number, string>();
-  for (const u of await all<{ id: number; name: string | null; email: string }>(
-    `SELECT id, name, email FROM users WHERE id IN (${rows.map(() => "?").join(",")})`,
-    ...rows.map((r) => r.created_by),
-  ))
-    userNames.set(u.id, displayName(u));
-  const groupNames = new Map((await all<{ id: number; name: string }>("SELECT id, name FROM groups")).map((g) => [g.id, g.name]));
+  for (const u of creatorRows) userNames.set(u.id, displayName(u));
+  const groupNames = new Map(groupRows.map((g) => [g.id, g.name]));
   return rows.map((r) => ({
     ...r,
     shares: shareRows
@@ -542,7 +578,20 @@ export interface CurrencyBalances {
 }
 
 export async function groupBalances(groupId: number): Promise<CurrencyBalances[]> {
-  const ledger = await loadLedger("e.group_id = ?", groupId);
+  return balancesFromLedger(await loadLedger("e.group_id = ?", groupId));
+}
+
+/** Balances for several groups with a single ledger query. Every requested id is present in the map. */
+export async function groupBalancesMany(groupIds: number[]): Promise<Map<number, CurrencyBalances[]>> {
+  const ids = [...new Set(groupIds)];
+  const out = new Map<number, CurrencyBalances[]>();
+  if (!ids.length) return out;
+  const ledger = await loadLedger(`e.group_id IN (${qs(ids.length)})`, ...ids);
+  for (const id of ids) out.set(id, balancesFromLedger(ledger.filter((l) => l.group_id === id)));
+  return out;
+}
+
+function balancesFromLedger(ledger: LedgerEntry[]): CurrencyBalances[] {
   const currencies = [...new Set(ledger.map((l) => l.currency))].sort();
   return currencies
     .map((currency) => {
@@ -562,7 +611,10 @@ export async function groupDebts(group: GroupRow): Promise<CurrencyBalances[]> {
  * Per-friend balances for a user, per currency. Positive = friend owes the user.
  * Group debts follow each group's simplify setting; non-group expenses are pairwise.
  */
-export async function friendBalances(userId: number): Promise<Map<number, Record<string, number>>> {
+export async function friendBalances(
+  userId: number,
+  pre?: { groups: GroupRow[]; balances: Map<number, CurrencyBalances[]> },
+): Promise<Map<number, Record<string, number>>> {
   const out = new Map<number, Record<string, number>>();
   const add = (friend: number, currency: string, amt: number) => {
     const rec = out.get(friend) ?? {};
@@ -575,9 +627,13 @@ export async function friendBalances(userId: number): Promise<Map<number, Record
       else if (t.from === userId) add(t.to, currency, -t.amount);
     }
   };
-  for (const g of await listGroups(userId))
-    for (const b of await groupBalances(g.id)) apply(g.simplify_debts ? b.simplified : b.original, b.currency);
-  const direct = await loadLedger("e.group_id IS NULL AND e.id IN (SELECT expense_id FROM expense_shares WHERE user_id = ?)", userId);
+  const [{ groups, balances }, direct] = await Promise.all([
+    pre ??
+      listGroups(userId).then(async (groups) => ({ groups: groups as GroupRow[], balances: await groupBalancesMany(groups.map((g) => g.id)) })),
+    loadLedger("e.group_id IS NULL AND e.id IN (SELECT expense_id FROM expense_shares WHERE user_id = ?)", userId),
+  ]);
+  for (const g of groups)
+    for (const b of balances.get(g.id) ?? []) apply(g.simplify_debts ? b.simplified : b.original, b.currency);
   for (const currency of new Set(direct.map((d) => d.currency))) apply(pairwiseDebts(direct.filter((d) => d.currency === currency)), currency);
   for (const [k, rec] of out) {
     for (const c of Object.keys(rec)) if (rec[c] === 0) delete rec[c];
@@ -598,9 +654,14 @@ export async function settleWithFriend(userId: number, friendId: number, currenc
     for (const t of ts)
       if ((t.from === userId && t.to === friendId) || (t.from === friendId && t.to === userId)) payments.push({ groupId, ...t });
   };
-  for (const g of await listGroups(userId)) {
-    if (!await isMember(g.id, friendId)) continue;
-    const b = (await groupBalances(g.id)).find((x) => x.currency === currency);
+  const [groups, friendGroups] = await Promise.all([
+    listGroups(userId),
+    all<{ group_id: number }>("SELECT group_id FROM group_members WHERE user_id = ?", friendId).then((r) => new Set(r.map((x) => Number(x.group_id)))),
+  ]);
+  const shared = groups.filter((g) => friendGroups.has(g.id));
+  const balances = await groupBalancesMany(shared.map((g) => g.id));
+  for (const g of shared) {
+    const b = (balances.get(g.id) ?? []).find((x) => x.currency === currency);
     if (b) pick(g.simplify_debts ? b.simplified : b.original, g.id);
   }
   const direct = await loadLedger("e.group_id IS NULL AND e.currency = ? AND e.id IN (SELECT expense_id FROM expense_shares WHERE user_id = ?)", currency, userId);
@@ -612,8 +673,13 @@ export async function settleWithFriend(userId: number, friendId: number, currenc
 
 /** Totals per currency: what the user is owed and what they owe overall. */
 export async function userTotals(userId: number) {
+  return totalsFromBalances(await friendBalances(userId));
+}
+
+/** Same as userTotals, from friend balances you already loaded. */
+export function totalsFromBalances(fb: Map<number, Record<string, number>>) {
   const totals: Record<string, { owed: number; owe: number }> = {};
-  for (const rec of (await friendBalances(userId)).values())
+  for (const rec of fb.values())
     for (const [c, v] of Object.entries(rec)) {
       totals[c] ??= { owed: 0, owe: 0 };
       if (v > 0) totals[c].owed += v;
@@ -624,8 +690,13 @@ export async function userTotals(userId: number) {
 
 /** User's net in a specific group, per currency. */
 export async function groupNetForUser(groupId: number, userId: number): Promise<Record<string, number>> {
+  return netForUser(await groupBalances(groupId), userId);
+}
+
+/** A user's per-currency net from balances you already loaded. */
+export function netForUser(balances: CurrencyBalances[], userId: number): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const b of await groupBalances(groupId)) if (b.net[userId]) out[b.currency] = b.net[userId];
+  for (const b of balances) if (b.net[userId]) out[b.currency] = b.net[userId];
   return out;
 }
 
@@ -664,13 +735,16 @@ export async function getInsights(userId: number, f: InsightsFilter) {
     ...params,
   );
   const ids = expenses.map((e) => e.id);
-  const shares = ids.length
-    ? await all<{ expense_id: number; user_id: number; paid_cents: number; owed_cents: number }>(
-        `SELECT expense_id, user_id, paid_cents, owed_cents FROM expense_shares WHERE expense_id IN (${ids.map(() => "?").join(",")})`,
-        ...ids,
-      )
-    : [];
-  const cats = new Map((await listCategories()).map((c) => [c.id, c]));
+  const [shares, categories] = await Promise.all([
+    ids.length
+      ? all<{ expense_id: number; user_id: number; paid_cents: number; owed_cents: number }>(
+          `SELECT expense_id, user_id, paid_cents, owed_cents FROM expense_shares WHERE expense_id IN (${qs(ids.length)})`,
+          ...ids,
+        )
+      : Promise.resolve([]),
+    listCategories(),
+  ]);
+  const cats = new Map(categories.map((c) => [c.id, c]));
   const parentOf = (id: number | null) => {
     const c = id ? cats.get(id) : undefined;
     if (!c) return cats.get(GENERAL_CATEGORY_ID)!;

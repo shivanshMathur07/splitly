@@ -112,11 +112,11 @@ describe("shareable group link expiry", () => {
     expect(svc.isGroupInviteExpired(g, new Date("2026-11-08T10:00:00Z"))).toBe(true);
   });
 
-  it("migration v4 backfills existing groups with 7 days from when it ran", async () => {
+  it("migration v4 backfilled existing groups (schema is now at the latest version)", async () => {
     const row = await get<{ n: number }>("SELECT COUNT(*) AS n FROM groups WHERE invite_expires_at IS NULL AND name <> 'Legacy'");
     expect(row!.n).toBe(0);
     const v = await get<{ version: number }>("SELECT MAX(version) AS version FROM schema_migrations");
-    expect(v!.version).toBe(4);
+    expect(v!.version).toBe(5);
   });
 
   it("unknown tokens return null", async () => {

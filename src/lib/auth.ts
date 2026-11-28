@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { get, run } from "./db";
 import { hitRateLimit } from "./rate-limit";
 
@@ -117,7 +118,8 @@ export async function createSession(userId: number): Promise<{ value: string; ex
   return { value, expires };
 }
 
-export async function getCurrentUser(): Promise<User | null> {
+/** The signed-in user. Memoised per request (React cache), so the nav and the page share one lookup. */
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const c = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!c) return null;
   const user = await get<User>(
@@ -125,7 +127,7 @@ export async function getCurrentUser(): Promise<User | null> {
     sha256(c),
   );
   return user ?? null;
-}
+});
 
 export async function requireUser(): Promise<User> {
   const u = await getCurrentUser();

@@ -22,12 +22,15 @@ export default async function GroupPage({ params, searchParams }: { params: Prom
   const { deleted } = await searchParams;
   const group = await svc.getGroupForUser(Number(id), user.id);
   if (!group) notFound();
-  const members = await svc.groupMembers(group.id);
-  const balances = await svc.groupBalances(group.id);
-  const expenses = await svc.listGroupExpenses(group.id, { includeDeleted: deleted === "1" });
-  const activity = await svc.listActivity(user.id, { groupId: group.id, limit: 10 });
-  const upi = await svc.upiProfiles(members.map((m) => m.id));
-  const inviteUrl = `${await appUrl()}/invite/${group.invite_token}`;
+  // all independent → load in parallel (UPI details follow the member list)
+  const [[members, upi], balances, expenses, activity, baseUrl] = await Promise.all([
+    svc.groupMembers(group.id).then(async (m) => [m, await svc.upiProfiles(m.map((x) => x.id))] as const),
+    svc.groupBalances(group.id),
+    svc.listGroupExpenses(group.id, { includeDeleted: deleted === "1" }),
+    svc.listActivity(user.id, { groupId: group.id, limit: 10 }),
+    appUrl(),
+  ]);
+  const inviteUrl = `${baseUrl}/invite/${group.invite_token}`;
   const invite = { url: inviteUrl, expiresAt: svc.groupInviteExpiresAt(group), expired: svc.isGroupInviteExpired(group) };
 
   return (

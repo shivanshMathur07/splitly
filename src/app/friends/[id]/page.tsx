@@ -15,12 +15,13 @@ import { buildUpiUri, isValidVpa, upiNote } from "@/lib/upi";
 export default async function FriendPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const friend = await svc.getUser(Number(id));
-  if (!friend || !await svc.areFriends(user.id, friend.id)) notFound();
-  const bal = (await svc.friendBalances(user.id)).get(friend.id) ?? {};
-  const expenses = await svc.listSharedExpenses(user.id, friend.id);
+  const fid = Number(id);
+  const [friend, isFriend] = await Promise.all([svc.getUser(fid), svc.areFriends(user.id, fid)]);
+  if (!friend || !isFriend) notFound();
+  const [fb, expenses, upi] = await Promise.all([svc.friendBalances(user.id), svc.listSharedExpenses(user.id, friend.id), svc.upiProfiles([friend.id])]);
+  const bal = fb.get(friend.id) ?? {};
   const name = svc.displayName(friend);
-  const friendUpi = (await svc.upiProfiles([friend.id])).get(friend.id);
+  const friendUpi = upi.get(friend.id);
   return (
     <div className="space-y-4 md:space-y-6">
       <SetTitle title={name} />

@@ -11,12 +11,13 @@ export default async function Home() {
   if (!user) return <Landing />;
   if (!user.name) redirect("/welcome");
 
-  const totals = await svc.userTotals(user.id);
-  const groups = await svc.listGroups(user.id);
-  const friends = await svc.listFriends(user.id);
-  const fb = await svc.friendBalances(user.id);
-  const activity = await svc.listActivity(user.id, { limit: 8 });
-  const groupNets = new Map(await Promise.all(groups.map(async (g) => [g.id, await svc.groupNetForUser(g.id, user.id)] as const)));
+  // Independent reads run in parallel; every group's balances come from one ledger query and are
+  // reused for the totals, friend balances and per-group nets (previously loaded three times).
+  const [groups, friends, activity] = await Promise.all([svc.listGroups(user.id), svc.listFriends(user.id), svc.listActivity(user.id, { limit: 8 })]);
+  const balances = await svc.groupBalancesMany(groups.map((g) => g.id));
+  const fb = await svc.friendBalances(user.id, { groups, balances });
+  const totals = svc.totalsFromBalances(fb);
+  const groupNets = new Map(groups.map((g) => [g.id, svc.netForUser(balances.get(g.id) ?? [], user.id)] as const));
   const currencies = Object.keys(totals).length ? Object.keys(totals) : [user.default_currency];
 
   return (

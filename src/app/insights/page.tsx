@@ -18,9 +18,8 @@ function preset(p: string): { from?: string; to?: string } {
 export default async function InsightsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
   const sp = await searchParams;
-  const groups = await svc.listGroups(user.id);
+  const [groups, currencies] = await Promise.all([svc.listGroups(user.id), svc.userCurrencies(user.id)]);
   const groupId = sp.group && groups.some((g) => g.id === Number(sp.group)) ? Number(sp.group) : null;
-  const currencies = await svc.userCurrencies(user.id);
   const currency = sp.currency && isCurrency(sp.currency) ? sp.currency : currencies.includes(user.default_currency) ? user.default_currency : (currencies[0] ?? user.default_currency);
   const range = sp.range ? preset(sp.range) : { from: sp.from || undefined, to: sp.to || undefined };
   const data = await svc.getInsights(user.id, { groupId, from: range.from, to: range.to, currency });
