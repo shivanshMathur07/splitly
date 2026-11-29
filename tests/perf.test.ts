@@ -106,3 +106,15 @@ describe("migration v5 indexes", () => {
     for (const n of ["idx_group_members_user", "idx_activity_users_user", "idx_activities_group"]) expect(names).toContain(n);
   });
 });
+
+describe("simplify explanation on real group balances", () => {
+  it("reconciles for every currency of every seeded group", async () => {
+    const { explainSimplification } = await import("../src/lib/debts");
+    for (const g of [goa, flat])
+      for (const b of await svc.groupBalances(g)) {
+        const x = explainSimplification(b.net, b.original);
+        expect(x.reconciles).toBe(true);
+        expect(x.simplified).toEqual(b.simplified);
+      }
+  });
+});

@@ -47,32 +47,99 @@ export function pairwiseDebts(expenses: { shares: ShareRow[] }[]): Transfer[] {
   return out.sort((x, y) => y.amount - x.amount || x.from - y.from || x.to - y.to);
 }
 
+/** One matching step of the simplify algorithm, with the balances just before and after it. */
+export interface SimplifyStep extends Transfer {
+  debtorOwedBefore: number; // what `from` still owed before this step
+  creditorDueBefore: number; // what `to` was still owed before this step
+  debtorOwedAfter: number;
+  creditorDueAfter: number;
+}
+
 /**
  * Simplify debts: repeatedly match the person who owes the most with the person
  * who is owed the most and settle the smaller of the two amounts. Produces at most
- * n-1 transfers and never changes anyone's net balance.
+ * n-1 transfers and never changes anyone's net balance. Returns every step so the UI
+ * can show how the result was reached.
  */
-export function simplifyDebts(balances: Map<number, number> | Record<number, number>): Transfer[] {
+export function simplifySteps(balances: Map<number, number> | Record<number, number>): SimplifyStep[] {
   const entries = balances instanceof Map ? [...balances.entries()] : Object.entries(balances).map(([k, v]) => [Number(k), v] as [number, number]);
   const total = entries.reduce((a, [, v]) => a + v, 0);
   if (total !== 0) throw new Error(`Balances must sum to zero (got ${total})`);
   const debtors = entries.filter(([, v]) => v < 0).map(([id, v]) => ({ id, amt: -v }));
   const creditors = entries.filter(([, v]) => v > 0).map(([id, v]) => ({ id, amt: v }));
   const byAmt = (a: { id: number; amt: number }, b: { id: number; amt: number }) => b.amt - a.amt || a.id - b.id;
-  const out: Transfer[] = [];
+  const out: SimplifyStep[] = [];
   while (debtors.length && creditors.length) {
     debtors.sort(byAmt);
     creditors.sort(byAmt);
     const d = debtors[0];
     const c = creditors[0];
     const amt = Math.min(d.amt, c.amt);
-    out.push({ from: d.id, to: c.id, amount: amt });
+    out.push({ from: d.id, to: c.id, amount: amt, debtorOwedBefore: d.amt, creditorDueBefore: c.amt, debtorOwedAfter: d.amt - amt, creditorDueAfter: c.amt - amt });
     d.amt -= amt;
     c.amt -= amt;
     if (d.amt === 0) debtors.shift();
     if (c.amt === 0) creditors.shift();
   }
   return out;
+}
+
+export function simplifyDebts(balances: Map<number, number> | Record<number, number>): Transfer[] {
+  return simplifySteps(balances).map(({ from, to, amount }) => ({ from, to, amount }));
+}
+
+/** Net effect of a list of transfers per person (positive = receives more than pays). */
+export function netOfTransfers(ts: Transfer[]): Map<number, number> {
+  const m = new Map<number, number>();
+  for (const t of ts) {
+    m.set(t.to, (m.get(t.to) ?? 0) + t.amount);
+    m.set(t.from, (m.get(t.from) ?? 0) - t.amount);
+  }
+  return m;
+}
+
+export interface SimplifyExplanation {
+  /** Everyone with a non-zero balance, biggest creditor first, then debtors (most owed first). */
+  people: { id: number; net: number; receivesBefore: number; paysBefore: number; receivesAfter: number; paysAfter: number }[];
+  original: Transfer[];
+  simplified: Transfer[];
+  steps: SimplifyStep[];
+  originalTotal: number; // money moving without simplifying
+  simplifiedTotal: number; // money moving with simplifying
+  /** True when every person's net is identical across net balances, original and simplified. */
+  reconciles: boolean;
+}
+
+/** Everything needed to show "how was this simplified?" for one currency. */
+export function explainSimplification(net: Map<number, number> | Record<number, number>, original: Transfer[]): SimplifyExplanation {
+  const netMap = net instanceof Map ? new Map(net) : new Map(Object.entries(net).map(([k, v]) => [Number(k), v]));
+  const steps = simplifySteps(netMap);
+  const simplified = steps.map(({ from, to, amount }) => ({ from, to, amount }));
+  const sum = (ts: Transfer[], pick: (t: Transfer) => boolean) => ts.filter(pick).reduce((a, t) => a + t.amount, 0);
+  const ids = new Set<number>([...netMap.keys(), ...original.flatMap((t) => [t.from, t.to])]);
+  const people = [...ids]
+    .map((id) => ({
+      id,
+      net: netMap.get(id) ?? 0,
+      receivesBefore: sum(original, (t) => t.to === id),
+      paysBefore: sum(original, (t) => t.from === id),
+      receivesAfter: sum(simplified, (t) => t.to === id),
+      paysAfter: sum(simplified, (t) => t.from === id),
+    }))
+    .filter((p) => p.net !== 0 || p.receivesBefore || p.paysBefore)
+    .sort((a, b) => b.net - a.net || a.id - b.id);
+  const origNet = netOfTransfers(original);
+  const simpNet = netOfTransfers(simplified);
+  const reconciles = [...ids].every((id) => (netMap.get(id) ?? 0) === (origNet.get(id) ?? 0) && (netMap.get(id) ?? 0) === (simpNet.get(id) ?? 0));
+  return {
+    people,
+    original,
+    simplified,
+    steps,
+    originalTotal: original.reduce((a, t) => a + t.amount, 0),
+    simplifiedTotal: simplified.reduce((a, t) => a + t.amount, 0),
+    reconciles,
+  };
 }
 
 /** Group share rows by currency. */

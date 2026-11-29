@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { netBalances, pairwiseDebts, simplifyDebts, type Transfer } from "../src/lib/debts";
+import { explainSimplification, netBalances, pairwiseDebts, simplifyDebts, type Transfer } from "../src/lib/debts";
 
 const applyTransfers = (bal: Record<number, number>, ts: Transfer[]) => {
   const b = { ...bal };
@@ -99,5 +99,64 @@ describe("pairwiseDebts", () => {
       },
     ]);
     expect(ts).toEqual([{ from: 3, to: 1, amount: 300 }]);
+  });
+});
+
+describe("explainSimplification", () => {
+  // deterministic pseudo-random expenses
+  const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const randomExpenses = (seed: number) => {
+    const r = rng(seed);
+    const people = 2 + Math.floor(r() * 5);
+    return Array.from({ length: 1 + Math.floor(r() * 8) }, () => {
+      const n = 2 + Math.floor(r() * (people - 1));
+      const ids = Array.from({ length: people }, (_, i) => i + 1).sort(() => r() - 0.5).slice(0, n);
+      const owed = ids.map(() => 100 + Math.floor(r() * 5000));
+      const total = owed.reduce((a, b) => a + b, 0);
+      return { shares: ids.map((userId, i) => ({ userId, paid: i === 0 ? total : 0, owed: owed[i] })) };
+    });
+  };
+
+  it("matches simplifyDebts and reconciles for 300 random groups", () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const exps = randomExpenses(seed);
+      const net = netBalances(exps);
+      const original = pairwiseDebts(exps);
+      const x = explainSimplification(net, original);
+      expect(x.reconciles).toBe(true);
+      expect(x.simplified).toEqual(simplifyDebts(net));
+      expect(x.simplified.length).toBeLessThanOrEqual(Math.max(0, [...net.values()].filter((v) => v !== 0).length - 1));
+      expect(x.simplifiedTotal).toBeLessThanOrEqual(x.originalTotal);
+      // money owed overall = money moved when simplified
+      expect(x.simplifiedTotal).toBe([...net.values()].filter((v) => v < 0).reduce((a, v) => a - v, 0));
+      for (const p of x.people) {
+        expect(p.receivesBefore - p.paysBefore).toBe(p.net);
+        expect(p.receivesAfter - p.paysAfter).toBe(p.net);
+      }
+      // each step's before/after arithmetic chains correctly
+      for (const s of x.steps) {
+        expect(s.debtorOwedAfter).toBe(s.debtorOwedBefore - s.amount);
+        expect(s.creditorDueAfter).toBe(s.creditorDueBefore - s.amount);
+        expect(Math.min(s.debtorOwedAfter, s.creditorDueAfter)).toBe(0);
+      }
+    }
+  });
+
+  it("explains a classic chain: A owes B, B owes C → A pays C", () => {
+    const net = { 1: -500, 2: 0, 3: 500 };
+    const original: Transfer[] = [{ from: 1, to: 2, amount: 500 }, { from: 2, to: 3, amount: 500 }];
+    const x = explainSimplification(net, original);
+    expect(x.simplified).toEqual([{ from: 1, to: 3, amount: 500 }]);
+    expect(x.originalTotal).toBe(1000);
+    expect(x.simplifiedTotal).toBe(500);
+    expect(x.steps[0]).toMatchObject({ from: 1, to: 3, amount: 500, debtorOwedBefore: 500, creditorDueBefore: 500, debtorOwedAfter: 0, creditorDueAfter: 0 });
+    // B is shown (they were in the original debts) even though their net is 0
+    expect(x.people.find((p) => p.id === 2)).toMatchObject({ net: 0, receivesBefore: 500, paysBefore: 500, receivesAfter: 0, paysAfter: 0 });
+    expect(x.reconciles).toBe(true);
+  });
+
+  it("flags inconsistent input instead of hiding it", () => {
+    const x = explainSimplification({ 1: -300, 2: 300 }, [{ from: 1, to: 2, amount: 200 }]);
+    expect(x.reconciles).toBe(false);
   });
 });

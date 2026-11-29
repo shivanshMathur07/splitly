@@ -9,6 +9,7 @@ import { CURRENCIES, centsToInput, formatMoney } from "@/lib/money";
 import { ActionForm } from "./action-form";
 import { SheetButton } from "./bottom-sheet";
 import { Avatar } from "./ui";
+import { SimplifyExplainer } from "./simplify-explainer";
 
 export function SettlePanel({
   group,
@@ -49,10 +50,20 @@ export function SettlePanel({
         const transfers = simplified ? b.simplified : b.original;
         return (
           <div key={b.currency} className="space-y-2">
-            <p className="text-xs text-slate-500">
-              {b.currency}: {b.original.length} payment{b.original.length === 1 ? "" : "s"} without simplifying →{" "}
-              <b>{b.simplified.length}</b> with simplify on
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <p className="text-xs text-slate-500">
+                {b.currency}: {b.original.length} payment{b.original.length === 1 ? "" : "s"} without simplifying →{" "}
+                <b>{b.simplified.length}</b> with simplify on
+              </p>
+              <SheetButton
+                label={simplified ? "How was this simplified?" : "Why these payments?"}
+                title={`How Splitly settles ${b.currency}`}
+                className="-mx-1 min-h-9 rounded-lg px-1 text-xs font-semibold text-brand-700 underline decoration-brand-300 underline-offset-2 active:bg-brand-50"
+                testId={`sheet-simplify-${b.currency}`}
+              >
+                <SimplifyExplainer balance={b} simplifyOn={simplified} name={name} />
+              </SheetButton>
+            </div>
             <ul className="space-y-2" data-testid={`transfers-${b.currency}`}>
               {transfers.map((t) => {
                 const tone = t.from === userId ? "text-orange-600" : t.to === userId ? "text-emerald-600" : "text-slate-800";

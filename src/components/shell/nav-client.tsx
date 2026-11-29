@@ -7,6 +7,7 @@ import { Activity, ChartPie, House, LogOut, Mail, Plus, UserRound, Users, UsersR
 import { signOut } from "@/app/actions";
 import { Avatar } from "@/components/ui";
 import { usePageTitle } from "./page-title";
+import { TapLink } from "./tap-link";
 
 export const NAV = [
   { href: "/", label: "Dashboard", short: "Home", icon: House },
@@ -138,16 +139,18 @@ export function BottomTabBar() {
           const active = isActive(pathname, href);
           return (
             <li key={href}>
-              <Link
+              <TapLink
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${active ? "text-brand-700" : "text-slate-500"}`}
+                className={`group flex h-16 flex-col items-center justify-center gap-1 text-[11px] font-semibold active:text-brand-700 data-[pending]:text-brand-700 ${active ? "text-brand-700" : "text-slate-500"}`}
               >
-                <span className={`grid h-7 w-12 place-items-center rounded-full transition ${active ? "bg-brand-100" : ""}`}>
+                <span
+                  className={`grid h-7 w-12 place-items-center rounded-full transition group-active:scale-90 group-active:bg-brand-100 group-data-[pending]:bg-brand-100 group-data-[pending]:animate-pulse ${active ? "bg-brand-100" : ""}`}
+                >
                   <Icon size={20} strokeWidth={active ? 2.4 : 2} />
                 </span>
                 {short}
-              </Link>
+              </TapLink>
             </li>
           );
         })}
@@ -165,14 +168,14 @@ export function AddExpenseFab() {
   const group = pathname.match(/^\/groups\/(\d+)/)?.[1];
   const href = group ? `/expenses/new?group=${group}` : "/expenses/new";
   return (
-    <Link
+    <TapLink
       href={href}
       aria-label="Add expense"
       data-testid="fab-add-expense"
-      className="fixed right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-5 font-semibold text-white shadow-lg shadow-brand-900/25 active:bg-brand-700 md:hidden"
+      className="fixed right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-5 font-semibold text-white shadow-lg shadow-brand-900/25 transition active:scale-95 active:bg-brand-700 data-[pending]:bg-brand-700 md:hidden"
       style={{ bottom: "calc(4rem + env(safe-area-inset-bottom) + 0.875rem)" }}
     >
       <Plus size={22} strokeWidth={2.5} /> Expense
-    </Link>
+    </TapLink>
   );
 }

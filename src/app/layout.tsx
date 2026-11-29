@@ -3,6 +3,7 @@ import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { Nav } from "@/components/nav";
 import { TitleProvider } from "@/components/shell/page-title";
+import { NavProgress } from "@/components/shell/tap-link";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -33,6 +34,7 @@ export default function RootLayout({ children, modal }: { children: React.ReactN
   return (
     <html lang="en" className={jakarta.variable}>
       <body className="min-h-screen font-sans">
+        <NavProgress />
         <TitleProvider>
           <Nav />
           <main className="mx-auto max-w-6xl px-4 pb-[calc(9rem+env(safe-area-inset-bottom))] pt-4 md:pb-6 md:pt-6">{children}</main>

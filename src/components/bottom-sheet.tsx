@@ -7,6 +7,10 @@ import { X } from "lucide-react";
 
 const noop = () => () => {};
 
+// When one sheet hands over to another (the instant loading sheet → the real form sheet),
+// don't replay the slide-up animation.
+let lastSheetUnmount = 0;
+
 type SheetProps = {
   open: boolean;
   onClose: () => void;
@@ -25,6 +29,8 @@ export function BottomSheet({ open, onClose, title, children, testId }: SheetPro
   const [drag, setDrag] = useState(0);
   const start = useRef<number | null>(null);
   const mounted = useSyncExternalStore(noop, () => true, () => false);
+  const [animate] = useState(() => typeof performance === "undefined" || performance.now() - lastSheetUnmount > 400);
+  useEffect(() => () => { if (open) lastSheetUnmount = performance.now(); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -49,13 +55,13 @@ export function BottomSheet({ open, onClose, title, children, testId }: SheetPro
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6" data-testid={testId}>
-      <div className="animate-fade-in absolute inset-0 bg-slate-900/40" onClick={onClose} aria-hidden />
+      <div className={`${animate ? "animate-fade-in " : ""}absolute inset-0 bg-slate-900/40`} onClick={onClose} aria-hidden />
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="animate-sheet-up relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-2xl md:max-w-xl md:animate-fade-in md:rounded-3xl"
+        className={`${animate ? "animate-sheet-up md:animate-fade-in " : ""}relative flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-2xl md:max-w-xl md:rounded-3xl`}
         style={drag ? { transform: `translateY(${drag}px)`, transition: "none" } : undefined}
       >
         <div

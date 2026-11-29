@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TapLink } from "@/components/shell/tap-link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import * as svc from "@/lib/services";
@@ -15,7 +16,9 @@ export default async function ExpensePage({ params }: { params: Promise<{ id: st
   const back = e.group_id ? `/groups/${e.group_id}` : "/";
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <Link href={back} className="inline-flex min-h-11 items-center text-sm text-slate-500 hover:underline md:min-h-0">← {e.group_name ?? "Dashboard"}</Link>
+      <TapLink href={back} data-testid="expense-back" className="-ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-slate-500 hover:underline active:bg-slate-100 data-[pending]:bg-slate-100 data-[pending]:text-slate-700 md:min-h-0">
+        ← {e.group_name ?? "Dashboard"}
+      </TapLink>
       <div className="card">
         {e.deleted_at && <p className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700">This expense was deleted.</p>}
         <div className="flex items-start gap-3 md:gap-4">
