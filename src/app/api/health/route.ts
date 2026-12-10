@@ -1,8 +1,8 @@
 // Lightweight health / wake-up endpoint: no React rendering, no auth, one "SELECT 1".
 // Useful for measuring cold vs warm latency and as a cheap target for an optional keep-warm ping.
-// Reports only non-secret facts (timings, region, whether the DB host is Neon's pooler).
+// Reports only non-secret facts (timings, region, which DB host family and whether it is a pooler).
 import { NextResponse } from "next/server";
-import { usesPooler, warmDb } from "@/lib/db";
+import { dbProvider, usesPooler, warmDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,7 @@ export async function GET() {
   return NextResponse.json(
     {
       ok: r.ok,
-      db: { openMs: r.openMs, queryMs: r.queryMs, totalMs, pooler: usesPooler(), ...(r.error ? { error: "db_error" } : {}) },
+      db: { openMs: r.openMs, queryMs: r.queryMs, totalMs, pooler: usesPooler(), provider: dbProvider(), ...(r.error ? { error: "db_error" } : {}) },
       instance: { firstRequest, uptimeMs: Date.now() - bootedAt, region: process.env.VERCEL_REGION ?? null },
     },
     {

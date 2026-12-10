@@ -56,13 +56,29 @@ export function toPg(sql: string): string {
 // COUNT(*) is bigint and SUM() is numeric in Postgres; all our values fit in a JS number.
 const toNum = (x: string) => Number(x);
 
+/** Encrypt the connection to any remote host (Supabase/Neon poolers require TLS); leave localhost alone. */
+export function sslFor(url: string): "require" | undefined {
+  try {
+    const u = new URL(url);
+    if (u.searchParams.has("sslmode") || u.searchParams.has("ssl")) return undefined; // the URL already says
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(u.hostname) ? undefined : "require";
+  } catch {
+    return undefined;
+  }
+}
+
 async function postgresDriver(url: string): Promise<Driver> {
   const { default: postgres } = await import("postgres");
   const sql = postgres(url, {
     max: Number(process.env.PG_POOL_MAX || 3),
     idle_timeout: 20,
     connect_timeout: 15,
-    prepare: false, // works with poolers in transaction mode (Neon "-pooler" hosts)
+    ssl: sslFor(url),
+    // Pooler-safe: Supabase's Supavisor (port 6543) and Neon's pgbouncer run in *transaction* mode, where a
+    // backend connection is shared between clients. So: no named prepared statements (prepare:false), and the
+    // app never relies on session state (no SET, LISTEN, session advisory locks, temp tables) – only
+    // transaction-scoped features such as pg_advisory_xact_lock inside sql.begin().
+    prepare: false,
     onnotice: () => {},
     types: { num: { to: 20, from: [20, 1700], serialize: (x: unknown) => String(x), parse: toNum } },
   });
@@ -80,7 +96,7 @@ async function postgresDriver(url: string): Promise<Driver> {
   };
 }
 
-async function pgliteDriver(dir: string): Promise<Driver> {
+export async function pgliteDriver(dir: string): Promise<Driver> {
   const { PGlite } = await import("@electric-sql/pglite");
   if (!dir.startsWith("memory://")) fs.mkdirSync(dir, { recursive: true });
   const db = await PGlite.create(dir, { parsers: { 20: toNum, 1700: toNum } });
@@ -117,14 +133,54 @@ async function seedCategories(ex: Executor) {
 export const LATEST_MIGRATION = Math.max(...MIGRATIONS.map((m) => m.version));
 
 /**
- * Cold-start fast path: one round trip that tells us the schema is already current, so a new
- * serverless instance can skip the CREATE TABLE IF NOT EXISTS + full version scan. Any error
+ * Supabase exposes every table in the public schema through its Data API (PostgREST) to the public "anon" and
+ * "authenticated" roles. Splitly never uses that API – it connects directly as the owner role – so we lock the
+ * tables down: row level security ON with no policies (the API sees nothing) and no grants for those roles.
+ * The owner role bypasses RLS, so the app is unaffected. A no-op on databases without an "anon" role
+ * (Neon, PGlite, plain Postgres). Idempotent; also covers tables created by future migrations.
+ */
+const UNLOCKED_TABLES_SQL = `SELECT COUNT(*) AS n FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+  WHERE ns.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relrowsecurity
+  AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`;
+
+async function lockDownPublicSchema(d: Executor): Promise<number> {
+  const tables = await d.query(
+    `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+     WHERE ns.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relrowsecurity
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`,
+    [],
+  );
+  for (const t of tables) await d.query(`ALTER TABLE public."${String(t.name).replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`, []);
+  if (tables.length) {
+    for (const stmt of [
+      "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated",
+      "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated",
+      "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated",
+    ]) {
+      try {
+        await d.query(stmt, []);
+      } catch {
+        /* a role may not exist or the grant may be owned by someone else; RLS above is what matters */
+      }
+    }
+  }
+  return tables.length;
+}
+
+/**
+ * Cold-start fast path: one round trip that tells us the schema is current (and, on Supabase, already locked
+ * down), so a new serverless instance can skip the CREATE TABLE IF NOT EXISTS + full version scan. Any error
  * (e.g. a brand-new database without schema_migrations) falls back to the full migrate().
  */
 async function schemaIsCurrent(d: Driver): Promise<boolean> {
   try {
-    const [r] = await d.query("SELECT MAX(version) AS v FROM schema_migrations", []);
-    return Number(r?.v ?? 0) >= LATEST_MIGRATION;
+    const [r] = await d.query(
+      `SELECT (SELECT MAX(version) FROM schema_migrations) AS v, (${UNLOCKED_TABLES_SQL.replace(/\s+/g, " ")}) AS unlocked`,
+      [],
+    );
+    return Number(r?.v ?? 0) >= LATEST_MIGRATION && Number(r?.unlocked ?? 0) === 0;
   } catch {
     return false;
   }
@@ -152,6 +208,7 @@ export async function migrate(d: Driver): Promise<number[]> {
       await seedCategories(ex);
     });
   }
+  await lockDownPublicSchema(d);
   return applied;
 }
 
@@ -212,15 +269,28 @@ export async function warmDb(): Promise<{ ok: boolean; openMs: number; queryMs: 
   }
 }
 
-/** Whether the configured Postgres host is Neon's connection pooler ("-pooler" host). No secrets. */
+/** Whether the configured host is a connection pooler (Neon "-pooler" or Supabase "pooler.supabase.com"). No secrets. */
 export function usesPooler(): boolean | null {
   const url = databaseUrl();
   if (!url) return null;
   try {
-    return new URL(url).hostname.includes("-pooler");
+    const h = new URL(url).hostname;
+    return h.includes("-pooler") || h.includes(".pooler.");
   } catch {
     return null;
   }
+}
+
+/** Which Postgres host family is configured (derived from the hostname only). */
+export function dbProvider(): "supabase" | "neon" | "other" | "embedded" {
+  const url = databaseUrl();
+  if (!url) return "embedded";
+  try {
+    const h = new URL(url).hostname;
+    if (h.endsWith(".supabase.com") || h.endsWith(".supabase.co")) return "supabase";
+    if (h.endsWith(".neon.tech")) return "neon";
+  } catch {}
+  return "other";
 }
 
 /** Close the shared connection (used by scripts and tests). */
