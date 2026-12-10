@@ -98,8 +98,26 @@ export async function pgliteDriver(dir: string): Promise<Driver> {
   };
 }
 
+/** Highest migration version this build knows about. */
+export const LATEST_MIGRATION = Math.max(...MIGRATIONS.map((m) => m.version));
+
+/**
+ * Cold-start fast path: one round trip that tells us the schema is already current, so a new
+ * serverless instance can skip the CREATE TABLE IF NOT EXISTS + full version scan. Any error
+ * (e.g. a brand-new database without schema_migrations) falls back to the full migrate().
+ */
+async function schemaIsCurrent(d: Driver): Promise<boolean> {
+  try {
+    const [r] = await d.query("SELECT MAX(version) AS v FROM schema_migrations", []);
+    return Number(r?.v ?? 0) >= LATEST_MIGRATION;
+  } catch {
+    return false;
+  }
+}
+
 /** Apply pending migrations (idempotent; safe if several cold starts race, thanks to an advisory lock). */
 export async function migrate(d: Driver, migrations = MIGRATIONS): Promise<number[]> {
+  if (migrations === MIGRATIONS && (await schemaIsCurrent(d))) return [];
   await d.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   const done = new Set((await d.query("SELECT version FROM schema_migrations", [])).map((r) => Number(r.version)));
@@ -159,6 +177,34 @@ export function db(): Promise<Driver> {
     g.__splitlyDb.catch(() => (g.__splitlyDb = undefined)); // retry on the next request after a failure
   }
   return g.__splitlyDb;
+}
+
+/**
+ * Open the shared connection and run a trivial query, timing both. Used by instrumentation (to
+ * wake Neon early on a cold start) and by /api/health. Never throws.
+ */
+export async function warmDb(): Promise<{ ok: boolean; openMs: number; queryMs: number; error?: string }> {
+  const t0 = performance.now();
+  try {
+    const d = await db();
+    const t1 = performance.now();
+    await d.query("SELECT 1", []);
+    const t2 = performance.now();
+    return { ok: true, openMs: Math.round(t1 - t0), queryMs: Math.round(t2 - t1) };
+  } catch (e) {
+    return { ok: false, openMs: Math.round(performance.now() - t0), queryMs: 0, error: (e as Error).message };
+  }
+}
+
+/** Whether the configured Postgres host is Neon's connection pooler ("-pooler" host). No secrets. */
+export function usesPooler(): boolean | null {
+  const url = databaseUrl();
+  if (!url) return null;
+  try {
+    return new URL(url).hostname.includes("-pooler");
+  } catch {
+    return null;
+  }
 }
 
 /** Close the shared connection (used by scripts and tests). */
