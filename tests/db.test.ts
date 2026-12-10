@@ -3,6 +3,7 @@ import { all, closeDb, db, get, run, toPg, tx } from "../src/lib/db";
 import { hitRateLimit } from "../src/lib/rate-limit";
 import * as svc from "../src/lib/services";
 import { seedDemo } from "../scripts/seed-data";
+import { CATEGORY_COUNT } from "../src/lib/categories";
 
 let goa = 0;
 let flat = 0;
@@ -22,8 +23,8 @@ describe("db layer", () => {
 
   it("applies every migration once and seeds categories", async () => {
     const versions = await all<{ version: number }>("SELECT version FROM schema_migrations ORDER BY version");
-    expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5]);
-    expect((await get<{ n: number }>("SELECT COUNT(*) AS n FROM categories"))!.n).toBe(33);
+    expect(versions.map((v) => v.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect((await get<{ n: number }>("SELECT COUNT(*) AS n FROM categories"))!.n).toBe(CATEGORY_COUNT);
   });
 
   it("returns COUNT(*) as a JS number", async () => {

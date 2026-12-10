@@ -6,7 +6,7 @@ import { netBalances, pairwiseDebts, simplifyDebts, type Transfer } from "./debt
 import { formatMoney, isCurrency } from "./money";
 import { isValidVpa, normalizeVpa } from "./upi";
 import { todayIST } from "./time";
-import { GENERAL_CATEGORY_ID } from "./schema";
+import { GENERAL_CATEGORY_ID } from "./categories";
 
 export { SplitError };
 

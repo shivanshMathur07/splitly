@@ -8,15 +8,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
-import { CATEGORY_TREE, GENERAL_CATEGORY_ID, MIGRATIONS } from "./schema";
+import { MIGRATIONS } from "./schema";
 
 export type Row = Record<string, unknown>;
 export type Param = string | number | boolean | null;
 
-interface Executor {
+export interface Executor {
   query(sql: string, params: Param[]): Promise<Row[]>;
 }
-interface Driver extends Executor {
+export interface Driver extends Executor {
   kind: "postgres" | "pglite";
   exec(sql: string): Promise<void>;
   transaction<T>(fn: (ex: Executor) => Promise<T>): Promise<T>;
@@ -114,21 +114,6 @@ export async function pgliteDriver(dir: string): Promise<Driver> {
   };
 }
 
-async function seedCategories(ex: Executor) {
-  const [{ n }] = (await ex.query("SELECT COUNT(*) AS n FROM categories", [])) as { n: number }[];
-  if (n > 0) return;
-  const ins = (id: number, parent: number | null, name: string, icon: string, color: string) =>
-    ex.query("INSERT INTO categories (id, parent_id, name, icon, color) VALUES (?, ?, ?, ?, ?)", [id, parent, name, icon, color]);
-  await ins(GENERAL_CATEGORY_ID, null, "General", "🧮", "#64748b");
-  let id = 10;
-  for (const parent of CATEGORY_TREE) {
-    const pid = id++;
-    await ins(pid, null, parent.name, parent.icon, parent.color);
-    for (const [name, icon] of parent.children) await ins(id++, pid, name, icon, parent.color);
-    id = Math.ceil(id / 10) * 10;
-  }
-}
-
 /** Highest migration version this build knows about. */
 export const LATEST_MIGRATION = Math.max(...MIGRATIONS.map((m) => m.version));
 
@@ -187,12 +172,12 @@ async function schemaIsCurrent(d: Driver): Promise<boolean> {
 }
 
 /** Apply pending migrations (idempotent; safe if several cold starts race, thanks to an advisory lock). */
-export async function migrate(d: Driver): Promise<number[]> {
-  if (await schemaIsCurrent(d)) return [];
+export async function migrate(d: Driver, migrations = MIGRATIONS): Promise<number[]> {
+  if (migrations === MIGRATIONS && (await schemaIsCurrent(d))) return [];
   await d.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   const done = new Set((await d.query("SELECT version FROM schema_migrations", [])).map((r) => Number(r.version)));
-  const pending = MIGRATIONS.filter((m) => !done.has(m.version));
+  const pending = migrations.filter((m) => !done.has(m.version));
   const applied: number[] = [];
   if (pending.length) {
     await d.transaction(async (ex) => {
@@ -205,7 +190,6 @@ export async function migrate(d: Driver): Promise<number[]> {
         await ex.query("INSERT INTO schema_migrations (version, name) VALUES (?, ?)", [m.version, m.name]);
         applied.push(m.version);
       }
-      await seedCategories(ex);
     });
   }
   await lockDownPublicSchema(d);

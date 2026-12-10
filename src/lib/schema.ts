@@ -3,6 +3,8 @@
 // Timestamps are stored as UTC text "YYYY-MM-DD HH:MM:SS" (same format the SQLite
 // version used), so string comparisons and the UI's date parsing keep working.
 // Emails are always stored lower-cased by the app.
+import { categoryCatalogSql } from "./categories";
+
 export const MIGRATIONS: { version: number; name: string; sql: string }[] = [
   {
     version: 1,
@@ -169,16 +171,33 @@ CREATE INDEX IF NOT EXISTS idx_activity_users_user ON activity_users(user_id, ac
 CREATE INDEX IF NOT EXISTS idx_activities_group ON activities(group_id, id);
 `,
   },
+  {
+    // Additive only, so the previous deployment keeps working against the same database:
+    //  - a new table for personal (non-group) expenses that old code never reads,
+    //  - new categories (INSERT … ON CONFLICT DO NOTHING) and a re-parenting of 6 original subcategories.
+    //    Category ids and names never change, so existing expenses stay valid.
+    version: 6,
+    name: "personal expenses + richer categories",
+    sql: `
+CREATE TABLE IF NOT EXISTS personal_expenses (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  description TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'INR',
+  date TEXT NOT NULL,                  -- YYYY-MM-DD (IST calendar date)
+  category_id INTEGER REFERENCES categories(id),
+  notes TEXT,
+  payment_method TEXT,                 -- cash | upi | card | netbanking | wallet | other
+  created_at TEXT NOT NULL DEFAULT utc_now(),
+  updated_at TEXT NOT NULL DEFAULT utc_now(),
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_personal_expenses_user_date ON personal_expenses(user_id, date);
+${categoryCatalogSql()}
+`,
+  },
 ];
 
-// Category tree: 6 parents, original names and emoji icons.
-export const CATEGORY_TREE: { name: string; icon: string; color: string; children: [string, string][] }[] = [
-  { name: "Food & drink", icon: "🍽️", color: "#f97316", children: [["Groceries", "🛒"], ["Dining out", "🍜"], ["Coffee & snacks", "☕"], ["Drinks", "🍹"]] },
-  { name: "Travel", icon: "🧭", color: "#0ea5e9", children: [["Flights", "✈️"], ["Hotels", "🏨"], ["Cabs & rides", "🚕"], ["Fuel", "⛽"], ["Trains & buses", "🚆"], ["Parking & tolls", "🅿️"]] },
-  { name: "Home", icon: "🏠", color: "#22c55e", children: [["Rent", "🔑"], ["Furniture", "🛋️"], ["Household supplies", "🧴"], ["Maintenance", "🛠️"]] },
-  { name: "Bills", icon: "🧾", color: "#a855f7", children: [["Electricity", "💡"], ["Internet & phone", "📶"], ["Water & gas", "🚰"], ["Subscriptions", "🔁"]] },
-  { name: "Fun", icon: "🎉", color: "#ec4899", children: [["Movies & events", "🎬"], ["Games", "🎮"], ["Sports", "🏸"], ["Gifts", "🎁"]] },
-  { name: "Personal", icon: "🧑", color: "#eab308", children: [["Shopping", "🛍️"], ["Health", "💊"], ["Education", "📚"], ["Other", "📦"]] },
-];
-// Category id 1 is reserved for "General" (uncategorised).
-export const GENERAL_CATEGORY_ID = 1;
+// The category catalog (ids, names, icons) lives in ./categories; migration v6 inserts it.
+export { GENERAL_CATEGORY_ID } from "./categories";
