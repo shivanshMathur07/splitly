@@ -77,7 +77,7 @@ async function run(req: Request, mode: "inspect" | "copy") {
           for (const t of order) {
             const [{ j }] = await sx(`SELECT COALESCE(json_agg(x), '[]'::json)::text AS j FROM public.${qi(t)} x`);
             const list = colMap.get(t)!.map(qi).join(", ");
-            await ex.query(`INSERT INTO public.${qi(t)} (${list}) SELECT ${list} FROM json_populate_recordset(null::public.${qi(t)}, ?::json)`, [String(j)]);
+            await ex.query(`INSERT INTO public.${qi(t)} (${list}) SELECT ${list} FROM json_populate_recordset(null::public.${qi(t)}, CAST(CAST(? AS text) AS json))`, [String(j)]);
           }
           // keep SERIAL sequences ahead of the copied ids
           for (const t of order) {
