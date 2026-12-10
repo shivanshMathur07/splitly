@@ -1,37 +1,27 @@
 // ONE-OFF migration tool (lives only on the `supabase-copy` branch, never on main): copies every app
-// table from the Neon database (POSTGRES_URL_NON_POOLING, opened READ ONLY in a REPEATABLE READ snapshot)
-// into the database the app is configured for (DATABASE_URL = Supabase), then verifies row counts and a
-// content checksum per table. Guarded by x-copy-token = SHA-256(DATABASE_URL). Returns only counts/booleans, never rows.
+// table from the Neon database (DATABASE_URL_UNPOOLED, else DATABASE_URL, opened READ ONLY in a REPEATABLE READ snapshot)
+// into the database the app is configured for (SUPABASE_DATABASE_URL), then verifies row counts and a
+// content checksum per table. Guarded by x-copy-token = SHA-256(SUPABASE_DATABASE_URL). Returns only counts/booleans, never rows.
 //   GET  ?mode=inspect   – compare source vs target, change nothing
 //   POST ?mode=copy      – replace the target's data with the source's
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { dbProvider, db, sslFor } from "@/lib/db";
+import { databaseUrlSource, db, sslFor } from "@/lib/db";
+import { copyEndpoints, copyTokenOk } from "@/lib/copy-config";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 type Q = (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 const qi = (n: string) => `"${n.replace(/"/g, '""')}"`;
-// No extra secret to manage: the token is SHA-256(DATABASE_URL) in hex, which only someone who already holds the
-// Supabase connection string can compute (  printf %s "$SUPABASE_POOLER_URL" | sha256sum  ).
-const authorized = (req: Request) => {
-  const url = process.env.DATABASE_URL;
-  if (!url) return false;
-  const want = crypto.createHash("sha256").update(url).digest("hex");
-  const got = req.headers.get("x-copy-token") ?? "";
-  const a = Buffer.from(got), b = Buffer.from(want);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
-
 async function run(req: Request, mode: "inspect" | "copy") {
-  const srcUrl = process.env.POSTGRES_URL_NON_POOLING;
-  if (!srcUrl || !new URL(srcUrl).hostname.endsWith(".neon.tech")) throw new Error("source is not a Neon URL");
-  if (dbProvider() !== "supabase") throw new Error("target (DATABASE_URL) is not Supabase");
   void req;
+  const ep = copyEndpoints(process.env);
+  if (!ep.ok) throw new Error(ep.reason);
+  if (databaseUrlSource() !== "SUPABASE_DATABASE_URL") throw new Error("app is not using SUPABASE_DATABASE_URL");
+  const srcUrl = ep.source;
   const { default: postgres } = await import("postgres");
   const src = postgres(srcUrl, { max: 1, ssl: sslFor(srcUrl), prepare: false, connect_timeout: 30, onnotice: () => {} });
-  const report: Record<string, unknown> = { mode };
+  const report: Record<string, unknown> = { mode, sourceVar: ep.sourceVar, targetVar: "SUPABASE_DATABASE_URL" };
   try {
     const target = await db(); // runs migrations (+ RLS lockdown) on the target if needed
     const tq: Q = (sql, params = []) => target.query(sql, params as never[]);
@@ -128,7 +118,7 @@ async function run(req: Request, mode: "inspect" | "copy") {
 }
 
 async function handle(req: Request, mode: "inspect" | "copy") {
-  if (!authorized(req)) return new NextResponse("Not found", { status: 404 });
+  if (!copyTokenOk(process.env, req.headers.get("x-copy-token"))) return new NextResponse("Not found", { status: 404 });
   try {
     return NextResponse.json({ ok: true, ...(await run(req, mode)) }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
