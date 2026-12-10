@@ -8,6 +8,7 @@ import { notifyPayments } from "@/lib/payment-mail";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { devMailboxEnabled, linkEmail, MailNotConfiguredError, sendMail } from "@/lib/mail";
 import { parseAmount } from "@/lib/money";
+import * as personal from "@/lib/personal";
 import * as svc from "@/lib/services";
 import type { SplitType } from "@/lib/split";
 
@@ -256,6 +257,41 @@ export async function deleteExpenseAction(fd: FormData) {
   revalidatePath("/", "layout");
   if (str(fd, "restore") === "1") redirect(`/expenses/${e.id}`);
   redirect(e.group_id ? `/groups/${e.group_id}` : "/");
+}
+
+// ───────── personal expenses ─────────
+export interface PersonalPayload {
+  id?: number;
+  description: string;
+  amount: string;
+  currency: string;
+  date: string;
+  categoryId: number | null;
+  notes: string;
+  method: string;
+}
+
+export async function savePersonalExpenseAction(p: PersonalPayload): Promise<FormState> {
+  const user = await requireUser();
+  const amount = parseAmount(p.amount);
+  if (amount === null || amount <= 0) return { error: "Enter a valid amount (up to 2 decimals)" };
+  try {
+    const input = { description: p.description, amount, currency: p.currency, date: p.date, categoryId: p.categoryId, notes: p.notes, method: p.method || null };
+    if (p.id) await personal.updatePersonalExpense(user.id, p.id, input);
+    else await personal.createPersonalExpense(user.id, input);
+  } catch (e) {
+    return fail(e);
+  }
+  revalidatePath("/spending");
+  redirect(`/spending?month=${p.date.slice(0, 7)}&currency=${p.currency}`);
+}
+
+export async function deletePersonalExpenseAction(fd: FormData) {
+  const user = await requireUser();
+  const e = await personal.setPersonalDeleted(user.id, num(fd, "id"), str(fd, "restore") !== "1");
+  revalidatePath("/spending");
+  if (str(fd, "restore") === "1") redirect(`/spending/${e.id}`);
+  redirect(`/spending?month=${e.date.slice(0, 7)}&currency=${e.currency}`);
 }
 
 /** Email the recipients after the response is sent; failures are logged, never surfaced. */

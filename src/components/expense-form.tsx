@@ -6,6 +6,7 @@ import { CURRENCIES, centsToInput, formatMoney, parseAmount, parseScaled } from 
 import { computeOwed, SPLIT_TYPES, type SplitType } from "@/lib/split";
 import type { CategoryRow } from "@/lib/services";
 import { todayIST } from "@/lib/time";
+import { CategoryPicker } from "./category-picker";
 
 export interface Person {
   id: number;
@@ -163,7 +164,6 @@ export function ExpenseForm({
     });
   };
 
-  const parents = categories.filter((c) => !c.parent_id);
   const hint = SPLIT_TYPES.find((s) => s.value === splitType)?.hint;
 
   return (
@@ -189,23 +189,12 @@ export function ExpenseForm({
             <input id="amount" className="input money min-w-0 text-lg font-semibold" inputMode="decimal" enterKeyHint="next" autoComplete="off" required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="label" htmlFor="date">Date</label>
-            <input id="date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} required />
-          </div>
-          <div>
-            <label className="label" htmlFor="category">Category</label>
-            <select id="category" className="input" value={categoryId ?? 1} onChange={(e) => setCategoryId(Number(e.target.value))}>
-              <option value={1}>🧮 General</option>
-              {parents.filter((p) => p.id !== 1).map((p) => (
-                <optgroup key={p.id} label={`${p.icon} ${p.name}`}>
-                  <option value={p.id}>{p.icon} {p.name} (any)</option>
-                  {categories.filter((c) => c.parent_id === p.id).map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label className="label" htmlFor="date">Date</label>
+          <input id="date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} required />
+        </div>
+        <div className="sm:col-span-2">
+          <CategoryPicker categories={categories} value={categoryId} onChange={setCategoryId} />
         </div>
       </div>
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Activity, ChartPie, House, LogOut, Mail, Plus, UserRound, Users, UsersRound } from "lucide-react";
+import { Activity, ChartPie, House, LogOut, Mail, Plus, UserRound, Users, UsersRound, Wallet } from "lucide-react";
 import { signOut } from "@/app/actions";
 import { Avatar } from "@/components/ui";
 import { usePageTitle } from "./page-title";
@@ -14,6 +14,7 @@ export const NAV = [
   { href: "/groups", label: "Groups", short: "Groups", icon: UsersRound },
   { href: "/friends", label: "Friends", short: "Friends", icon: Users },
   { href: "/activity", label: "Activity", short: "Activity", icon: Activity },
+  { href: "/spending", label: "My spending", short: "Spending", icon: Wallet },
   { href: "/insights", label: "Insights", short: "Insights", icon: ChartPie },
 ] as const;
 
@@ -134,7 +135,7 @@ export function BottomTabBar() {
       className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
       data-testid="bottom-tabs"
     >
-      <ul className="grid grid-cols-5">
+      <ul className="grid grid-cols-6">
         {NAV.map(({ href, short, icon: Icon }) => {
           const active = isActive(pathname, href);
           return (
@@ -159,23 +160,25 @@ export function BottomTabBar() {
   );
 }
 
-const FAB_HIDDEN = [/^\/expenses\/new/, /^\/expenses\/\d+\/edit/, /^\/profile/, /^\/welcome/, /^\/login/, /^\/dev/];
+const FAB_HIDDEN = [/^\/spending\/(new|\d+)/, /^\/expenses\/new/, /^\/expenses\/\d+\/edit/, /^\/profile/, /^\/welcome/, /^\/login/, /^\/dev/];
 
 /** Mobile floating "Add expense" button that sits above the tab bar. */
 export function AddExpenseFab() {
   const pathname = usePathname();
   if (FAB_HIDDEN.some((re) => re.test(pathname))) return null;
   const group = pathname.match(/^\/groups\/(\d+)/)?.[1];
-  const href = group ? `/expenses/new?group=${group}` : "/expenses/new";
+  // On My spending the button adds a personal (non-shared) expense instead.
+  const personal = pathname === "/spending";
+  const href = personal ? "/spending/new" : group ? `/expenses/new?group=${group}` : "/expenses/new";
   return (
     <TapLink
       href={href}
-      aria-label="Add expense"
+      aria-label={personal ? "Add personal expense" : "Add expense"}
       data-testid="fab-add-expense"
       className="fixed right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-5 font-semibold text-white shadow-lg shadow-brand-900/25 transition active:scale-95 active:bg-brand-700 data-[pending]:bg-brand-700 md:hidden"
       style={{ bottom: "calc(4rem + env(safe-area-inset-bottom) + 0.875rem)" }}
     >
-      <Plus size={22} strokeWidth={2.5} /> Expense
+      <Plus size={22} strokeWidth={2.5} /> {personal ? "Personal" : "Expense"}
     </TapLink>
   );
 }

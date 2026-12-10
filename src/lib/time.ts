@@ -79,3 +79,41 @@ export function timeAgoIST(v: string | Date, now: Date | number = Date.now()): s
   if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
   return formatDateIST(v);
 }
+
+// ───────── calendar months ("YYYY-MM"), used by the personal spending views ─────────
+
+const isMonth = (s: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+
+/** The IST month containing `now`, "YYYY-MM". */
+export const currentMonthIST = (now: Date | number = new Date()) => istDate(now).slice(0, 7);
+
+/** A valid "YYYY-MM", or the current IST month if `s` is missing / malformed. */
+export const monthOrCurrent = (s: string | undefined | null, now: Date | number = new Date()) => (s && isMonth(s) ? s : currentMonthIST(now));
+
+/** Shift a "YYYY-MM" by whole months (negative = back). */
+export function addMonths(month: string, n: number): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+
+/** First and last calendar day of a "YYYY-MM", as "YYYY-MM-DD". */
+export function monthRange(month: string): { from: string; to: string } {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, "0")}` };
+}
+
+const monthFmt = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", month: "long", year: "numeric" });
+/** "December 2026" */
+export function formatMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return monthFmt.format(new Date(Date.UTC(y, m - 1, 1)));
+}
+
+const dayFmt = new Intl.DateTimeFormat("en-IN", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+/** "Thu, 10 Dec" for a calendar date "YYYY-MM-DD" (no timezone shift). */
+export function formatDayIST(date: string): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  return dayFmt.format(new Date(Date.UTC(y, m - 1, d)));
+}
