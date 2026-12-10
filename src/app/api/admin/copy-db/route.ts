@@ -110,6 +110,14 @@ async function run(req: Request, mode: "inspect" | "copy") {
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'`,
       );
       report.rls = rls;
+      const [g] = await tq(
+        `SELECT
+           (SELECT COUNT(*)::int FROM information_schema.role_table_grants WHERE table_schema = 'public' AND grantee IN ('anon','authenticated')) AS table_grants,
+           (SELECT COUNT(*)::int FROM information_schema.usage_privileges WHERE object_schema = 'public' AND grantee IN ('anon','authenticated')) AS sequence_grants,
+           (SELECT COUNT(*)::int FROM pg_policies WHERE schemaname = 'public') AS policies,
+           (SELECT COUNT(*)::int FROM pg_roles WHERE rolname IN ('anon','authenticated')) AS api_roles`,
+      );
+      report.apiRoleAccess = g;
     });
     return report;
   } finally {
