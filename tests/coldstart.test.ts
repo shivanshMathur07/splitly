@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { closeDb, db, dbProvider, LATEST_MIGRATION, migrate, pgliteDriver, sslFor, usesPooler, warmDb } from "../src/lib/db";
+import { closeDb, databaseUrl, databaseUrlSource, db, dbProvider, LATEST_MIGRATION, migrate, pgliteDriver, sslFor, usesPooler, warmDb } from "../src/lib/db";
 
 afterAll(() => closeDb());
 
@@ -81,5 +81,28 @@ describe("cold-start helpers", () => {
     const d = await db();
     const rows = await d.query("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity", []);
     expect(rows).toEqual([]);
+  });
+
+  it("prefers SUPABASE_DATABASE_URL, then DATABASE_URL, then POSTGRES_URL", () => {
+    const keys = ["SUPABASE_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL"] as const;
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    try {
+      for (const k of keys) delete process.env[k];
+      expect(databaseUrlSource()).toBeNull();
+      expect(databaseUrl()).toBeUndefined();
+      process.env.POSTGRES_URL = "postgres://u:p@c.neon.tech/db";
+      expect(databaseUrlSource()).toBe("POSTGRES_URL");
+      process.env.DATABASE_URL = "postgres://u:p@b-pooler.neon.tech/db";
+      expect(databaseUrlSource()).toBe("DATABASE_URL");
+      expect(dbProvider()).toBe("neon");
+      process.env.SUPABASE_DATABASE_URL = "postgresql://postgres.x:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres";
+      expect(databaseUrlSource()).toBe("SUPABASE_DATABASE_URL");
+      expect(databaseUrl()).toBe(process.env.SUPABASE_DATABASE_URL);
+      expect(dbProvider()).toBe("supabase");
+      process.env.SUPABASE_DATABASE_URL = ""; // empty counts as unset
+      expect(databaseUrlSource()).toBe("DATABASE_URL");
+    } finally {
+      for (const k of keys) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    }
   });
 });

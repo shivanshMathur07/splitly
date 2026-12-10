@@ -1,5 +1,5 @@
 // Postgres access layer.
-//  • DATABASE_URL (or POSTGRES_URL, which Neon's Vercel integration sets) → postgres.js over TCP.
+//  • SUPABASE_DATABASE_URL, else DATABASE_URL (or POSTGRES_URL, which Neon's Vercel integration sets) → postgres.js over TCP.
 //  • Neither set (local dev / tests) → PGlite, an embedded WASM Postgres stored in data/pglite
 //    (or in memory when PGLITE_DIR=memory://).
 // Queries use "?" placeholders (converted to $1, $2… here) and return plain objects.
@@ -23,9 +23,21 @@ interface Driver extends Executor {
   close(): Promise<void>;
 }
 
+/** Env vars that can hold the app's connection string, in priority order. SUPABASE_DATABASE_URL comes first
+ *  because Neon's Vercel integration owns DATABASE_URL/POSTGRES_URL and they can't be overridden per branch. */
+export const DB_URL_VARS = ["SUPABASE_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL"] as const;
+export type DbUrlVar = (typeof DB_URL_VARS)[number];
+
+/** Name (never the value) of the env var the connection string comes from, or null for embedded PGlite. */
+export function databaseUrlSource(): DbUrlVar | null {
+  for (const k of DB_URL_VARS) if (process.env[k]) return k;
+  return null;
+}
+
 /** Connection string for a real Postgres server, if configured. */
 export function databaseUrl(): string | undefined {
-  return process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined;
+  const k = databaseUrlSource();
+  return k ? process.env[k] : undefined;
 }
 
 /** Where PGlite keeps its files when no DATABASE_URL is set. */
@@ -234,7 +246,7 @@ export async function openDb(): Promise<Driver> {
   const url = databaseUrl();
   if (!url && process.env.VERCEL)
     throw new Error(
-      "DATABASE_URL (or POSTGRES_URL) is not set. On Vercel, add the Neon integration (Storage → Neon) or set DATABASE_URL in Project → Settings → Environment Variables.",
+      "SUPABASE_DATABASE_URL / DATABASE_URL / POSTGRES_URL is not set. On Vercel, add the Neon integration (Storage → Neon) or set DATABASE_URL in Project → Settings → Environment Variables.",
     );
   const d = url ? await postgresDriver(url) : await pgliteDriver(pgliteDir());
   await migrate(d);
