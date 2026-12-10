@@ -7,6 +7,7 @@ vi.mock("next/navigation", () => ({ redirect: (u: string) => { throw new Error(`
 import { closeDb, db, get, run } from "../src/lib/db";
 import { consumeMagicLink, createMagicLink, INVITE_LINK_MINUTES, SIGN_IN_LINK_MINUTES } from "../src/lib/auth";
 import * as svc from "../src/lib/services";
+import { MIGRATIONS } from "../src/lib/schema";
 
 const T0 = new Date("2026-11-27T18:45:00Z"); // 28 Nov 2026, 00:15 IST
 const at = (ms: number) => vi.setSystemTime(new Date(T0.getTime() + ms));
@@ -116,7 +117,7 @@ describe("shareable group link expiry", () => {
     const row = await get<{ n: number }>("SELECT COUNT(*) AS n FROM groups WHERE invite_expires_at IS NULL AND name <> 'Legacy'");
     expect(row!.n).toBe(0);
     const v = await get<{ version: number }>("SELECT MAX(version) AS version FROM schema_migrations");
-    expect(v!.version).toBe(5);
+    expect(v!.version).toBe(MIGRATIONS.at(-1)!.version);
   });
 
   it("unknown tokens return null", async () => {

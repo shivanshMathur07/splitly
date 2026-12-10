@@ -10,7 +10,7 @@ const app = path.join(__dirname, "..", "src", "app");
 const has = (rel: string) => fs.existsSync(path.join(app, rel, "loading.tsx"));
 
 describe("instant navigation boundaries", () => {
-  it.each(["", "groups", "groups/[id]", "friends", "friends/[id]", "activity", "insights", "expenses/[id]", "expenses/new", "profile"])(
+  it.each(["", "groups", "groups/[id]", "friends", "friends/[id]", "activity", "insights", "spending", "spending/new", "spending/[id]", "expenses/[id]", "expenses/new", "profile"])(
     "route /%s has a loading.tsx",
     (r) => expect(has(r)).toBe(true),
   );

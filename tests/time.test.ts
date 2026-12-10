@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addDays, formatDateIST, formatDateTimeIST, istDate, monthStartIST, parseInstant, timeAgoIST, todayIST, yearStartIST } from "../src/lib/time";
+import { addDays, addMonths, currentMonthIST, formatDateIST, formatDateTimeIST, formatDayIST, formatMonth, istDate, monthOrCurrent, monthRange, monthStartIST, parseInstant, timeAgoIST, todayIST, yearStartIST } from "../src/lib/time";
 
 afterEach(() => vi.useRealTimers());
 
@@ -56,5 +56,33 @@ describe("formatting in IST", () => {
     expect(timeAgoIST("2026-11-28 09:59:30", now)).toBe("just now");
     expect(timeAgoIST("2026-11-28 07:00:00", now)).toBe("3h ago");
     expect(timeAgoIST("2026-11-10 18:45:00", now)).toBe("11 Nov 2026");
+  });
+});
+
+describe("calendar months (personal spending)", () => {
+  it("shifts months across year boundaries", () => {
+    expect(addMonths("2026-12", 1)).toBe("2027-01");
+    expect(addMonths("2026-01", -1)).toBe("2025-12");
+    expect(addMonths("2026-03", -5)).toBe("2025-10");
+    expect(addMonths("2026-11", 0)).toBe("2026-11");
+  });
+  it("gives first and last day, including leap years", () => {
+    expect(monthRange("2026-12")).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    expect(monthRange("2026-02")).toEqual({ from: "2026-02-01", to: "2026-02-28" });
+    expect(monthRange("2028-02")).toEqual({ from: "2028-02-01", to: "2028-02-29" });
+    expect(monthRange("2026-04").to).toBe("2026-04-30");
+  });
+  it("the current month is the IST month, not the UTC one", () => {
+    expect(currentMonthIST(new Date("2026-11-30T20:00:00Z"))).toBe("2026-12"); // 1 Dec 01:30 IST
+    expect(currentMonthIST(new Date("2026-12-31T17:00:00Z"))).toBe("2026-12");
+  });
+  it("falls back to the current month for junk input", () => {
+    const now = new Date("2026-12-10T05:00:00Z");
+    expect(monthOrCurrent("2026-07", now)).toBe("2026-07");
+    for (const bad of ["", "2026-13", "2026-00", "abc", "2026-7", undefined, null]) expect(monthOrCurrent(bad as string, now)).toBe("2026-12");
+  });
+  it("formats month and day labels", () => {
+    expect(formatMonth("2026-12")).toBe("December 2026");
+    expect(formatDayIST("2026-12-10")).toBe("Thu, 10 Dec");
   });
 });

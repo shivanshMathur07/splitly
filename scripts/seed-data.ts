@@ -2,6 +2,7 @@
 import { get, run } from "../src/lib/db";
 import { addDays, todayIST } from "../src/lib/time";
 import * as svc from "../src/lib/services";
+import * as personal from "../src/lib/personal";
 
 const daysAgo = (n: number) => addDays(todayIST(), -n);
 const cat = async (name: string) => (await get<{ id: number }>("SELECT id FROM categories WHERE name = ?", name))?.id ?? 1;
@@ -79,5 +80,17 @@ export async function seedDemo(ownerEmail = "shivansh@example.com") {
     description: "Movie night", amount: 98000, currency: "INR", date: daysAgo(5), categoryId: await cat("Movies & events"),
     splitType: "equal", participants: [me, meera].map((userId) => ({ userId, value: 0 })), payers: [{ userId: meera, paid: 98000 }], seed: 30,
   });
+
+  // Personal (not shared) spends for the owner — over the last few months
+  const mine: [number, string, number, string, string][] = [
+    [0, "Petrol", 120000, "Fuel", "upi"], [1, "Swiggy dinner", 38500, "Food delivery", "upi"], [2, "Blinkit — fruits & milk", 46200, "Quick commerce", "upi"],
+    [3, "Jio recharge", 69900, "Mobile recharge", "upi"], [4, "Gym membership", 250000, "Gym & fitness", "card"], [6, "Metro card top-up", 50000, "Auto & metro", "upi"],
+    [8, "Netflix", 64900, "OTT & streaming", "card"], [9, "Haircut", 35000, "Salon & haircut", "cash"], [11, "Car EMI", 1450000, "Vehicle loan EMI", "netbanking"],
+    [14, "Pharmacy", 82000, "Medicines & pharmacy", "upi"], [17, "FASTag recharge", 100000, "FASTag recharge", "upi"], [21, "Zomato lunch", 31200, "Food delivery", "upi"],
+    [33, "Petrol", 110000, "Fuel", "upi"], [35, "Car EMI", 1450000, "Vehicle loan EMI", "netbanking"], [38, "Birthday gift for Anu", 180000, "Birthday & anniversary", "card"],
+    [47, "Doctor consult", 90000, "Doctor & consultation", "cash"], [63, "Car EMI", 1450000, "Vehicle loan EMI", "netbanking"], [66, "Online course", 399900, "Online courses", "card"],
+  ];
+  for (const [d, description, amount, category, method] of mine)
+    await personal.createPersonalExpense(me, { description, amount, currency: "INR", date: daysAgo(d), categoryId: await cat(category), method });
   return { ownerEmail, groups: [goa, flat] };
 }

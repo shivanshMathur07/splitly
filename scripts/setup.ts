@@ -13,7 +13,7 @@ for (const f of [".env.local", ".env"]) if (fs.existsSync(f)) process.loadEnvFil
 
 // Every table the app creates (dropped by --reset on a remote database).
 const APP_TABLES = [
-  "activity_users", "activities", "expense_shares", "expenses", "categories", "group_members", "groups",
+  "personal_expenses", "activity_users", "activities", "expense_shares", "expenses", "categories", "group_members", "groups",
   "friendships", "login_tokens", "sessions", "users", "dev_mailbox", "rate_events", "schema_migrations",
 ];
 
