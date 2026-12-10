@@ -1,5 +1,5 @@
 // Postgres access layer.
-//  • DATABASE_URL (or POSTGRES_URL, which Neon's Vercel integration sets) → postgres.js over TCP.
+//  • SUPABASE_DATABASE_URL, else DATABASE_URL (or POSTGRES_URL, which Neon's Vercel integration sets) → postgres.js over TCP.
 //  • Neither set (local dev / tests) → PGlite, an embedded WASM Postgres stored in data/pglite
 //    (or in memory when PGLITE_DIR=memory://).
 // Queries use "?" placeholders (converted to $1, $2… here) and return plain objects.
@@ -23,9 +23,21 @@ export interface Driver extends Executor {
   close(): Promise<void>;
 }
 
+/** Env vars that can hold the app's connection string, in priority order. SUPABASE_DATABASE_URL comes first
+ *  because Neon's Vercel integration owns DATABASE_URL/POSTGRES_URL and they can't be overridden per branch. */
+export const DB_URL_VARS = ["SUPABASE_DATABASE_URL", "DATABASE_URL", "POSTGRES_URL"] as const;
+export type DbUrlVar = (typeof DB_URL_VARS)[number];
+
+/** Name (never the value) of the env var the connection string comes from, or null for embedded PGlite. */
+export function databaseUrlSource(): DbUrlVar | null {
+  for (const k of DB_URL_VARS) if (process.env[k]) return k;
+  return null;
+}
+
 /** Connection string for a real Postgres server, if configured. */
 export function databaseUrl(): string | undefined {
-  return process.env.DATABASE_URL || process.env.POSTGRES_URL || undefined;
+  const k = databaseUrlSource();
+  return k ? process.env[k] : undefined;
 }
 
 /** Where PGlite keeps its files when no DATABASE_URL is set. */
@@ -56,13 +68,29 @@ export function toPg(sql: string): string {
 // COUNT(*) is bigint and SUM() is numeric in Postgres; all our values fit in a JS number.
 const toNum = (x: string) => Number(x);
 
+/** Encrypt the connection to any remote host (Supabase/Neon poolers require TLS); leave localhost alone. */
+export function sslFor(url: string): "require" | undefined {
+  try {
+    const u = new URL(url);
+    if (u.searchParams.has("sslmode") || u.searchParams.has("ssl")) return undefined; // the URL already says
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(u.hostname) ? undefined : "require";
+  } catch {
+    return undefined;
+  }
+}
+
 async function postgresDriver(url: string): Promise<Driver> {
   const { default: postgres } = await import("postgres");
   const sql = postgres(url, {
     max: Number(process.env.PG_POOL_MAX || 3),
     idle_timeout: 20,
     connect_timeout: 15,
-    prepare: false, // works with poolers in transaction mode (Neon "-pooler" hosts)
+    ssl: sslFor(url),
+    // Pooler-safe: Supabase's Supavisor (port 6543) and Neon's pgbouncer run in *transaction* mode, where a
+    // backend connection is shared between clients. So: no named prepared statements (prepare:false), and the
+    // app never relies on session state (no SET, LISTEN, session advisory locks, temp tables) – only
+    // transaction-scoped features such as pg_advisory_xact_lock inside sql.begin().
+    prepare: false,
     onnotice: () => {},
     types: { num: { to: 20, from: [20, 1700], serialize: (x: unknown) => String(x), parse: toNum } },
   });
@@ -102,14 +130,54 @@ export async function pgliteDriver(dir: string): Promise<Driver> {
 export const LATEST_MIGRATION = Math.max(...MIGRATIONS.map((m) => m.version));
 
 /**
- * Cold-start fast path: one round trip that tells us the schema is already current, so a new
- * serverless instance can skip the CREATE TABLE IF NOT EXISTS + full version scan. Any error
+ * Supabase exposes every table in the public schema through its Data API (PostgREST) to the public "anon" and
+ * "authenticated" roles. Splitly never uses that API – it connects directly as the owner role – so we lock the
+ * tables down: row level security ON with no policies (the API sees nothing) and no grants for those roles.
+ * The owner role bypasses RLS, so the app is unaffected. A no-op on databases without an "anon" role
+ * (Neon, PGlite, plain Postgres). Idempotent; also covers tables created by future migrations.
+ */
+const UNLOCKED_TABLES_SQL = `SELECT COUNT(*) AS n FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+  WHERE ns.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relrowsecurity
+  AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`;
+
+async function lockDownPublicSchema(d: Executor): Promise<number> {
+  const tables = await d.query(
+    `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+     WHERE ns.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relrowsecurity
+     AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`,
+    [],
+  );
+  for (const t of tables) await d.query(`ALTER TABLE public."${String(t.name).replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`, []);
+  if (tables.length) {
+    for (const stmt of [
+      "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated",
+      "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated",
+      "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated",
+      "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated",
+    ]) {
+      try {
+        await d.query(stmt, []);
+      } catch {
+        /* a role may not exist or the grant may be owned by someone else; RLS above is what matters */
+      }
+    }
+  }
+  return tables.length;
+}
+
+/**
+ * Cold-start fast path: one round trip that tells us the schema is current (and, on Supabase, already locked
+ * down), so a new serverless instance can skip the CREATE TABLE IF NOT EXISTS + full version scan. Any error
  * (e.g. a brand-new database without schema_migrations) falls back to the full migrate().
  */
 async function schemaIsCurrent(d: Driver): Promise<boolean> {
   try {
-    const [r] = await d.query("SELECT MAX(version) AS v FROM schema_migrations", []);
-    return Number(r?.v ?? 0) >= LATEST_MIGRATION;
+    const [r] = await d.query(
+      `SELECT (SELECT MAX(version) FROM schema_migrations) AS v, (${UNLOCKED_TABLES_SQL.replace(/\s+/g, " ")}) AS unlocked`,
+      [],
+    );
+    return Number(r?.v ?? 0) >= LATEST_MIGRATION && Number(r?.unlocked ?? 0) === 0;
   } catch {
     return false;
   }
@@ -136,6 +204,7 @@ export async function migrate(d: Driver, migrations = MIGRATIONS): Promise<numbe
       }
     });
   }
+  await lockDownPublicSchema(d);
   return applied;
 }
 
@@ -161,7 +230,7 @@ export async function openDb(): Promise<Driver> {
   const url = databaseUrl();
   if (!url && process.env.VERCEL)
     throw new Error(
-      "DATABASE_URL (or POSTGRES_URL) is not set. On Vercel, add the Neon integration (Storage → Neon) or set DATABASE_URL in Project → Settings → Environment Variables.",
+      "SUPABASE_DATABASE_URL / DATABASE_URL / POSTGRES_URL is not set. On Vercel, add the Neon integration (Storage → Neon) or set DATABASE_URL in Project → Settings → Environment Variables.",
     );
   const d = url ? await postgresDriver(url) : await pgliteDriver(pgliteDir());
   await migrate(d);
@@ -196,15 +265,28 @@ export async function warmDb(): Promise<{ ok: boolean; openMs: number; queryMs: 
   }
 }
 
-/** Whether the configured Postgres host is Neon's connection pooler ("-pooler" host). No secrets. */
+/** Whether the configured host is a connection pooler (Neon "-pooler" or Supabase "pooler.supabase.com"). No secrets. */
 export function usesPooler(): boolean | null {
   const url = databaseUrl();
   if (!url) return null;
   try {
-    return new URL(url).hostname.includes("-pooler");
+    const h = new URL(url).hostname;
+    return h.includes("-pooler") || h.includes(".pooler.");
   } catch {
     return null;
   }
+}
+
+/** Which Postgres host family is configured (derived from the hostname only). */
+export function dbProvider(): "supabase" | "neon" | "other" | "embedded" {
+  const url = databaseUrl();
+  if (!url) return "embedded";
+  try {
+    const h = new URL(url).hostname;
+    if (h.endsWith(".supabase.com") || h.endsWith(".supabase.co")) return "supabase";
+    if (h.endsWith(".neon.tech")) return "neon";
+  } catch {}
+  return "other";
 }
 
 /** Close the shared connection (used by scripts and tests). */

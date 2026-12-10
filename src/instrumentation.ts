@@ -5,7 +5,7 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.NEXT_PHASE === "phase-production-build") return;
-  if (!(process.env.DATABASE_URL || process.env.POSTGRES_URL)) return; // local PGlite: nothing to wake
-  const { warmDb } = await import("./lib/db");
+  const { databaseUrlSource, warmDb } = await import("./lib/db");
+  if (!databaseUrlSource()) return; // local PGlite: nothing to wake
   void warmDb();
 }
