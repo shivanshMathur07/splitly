@@ -1,7 +1,7 @@
 // ONE-OFF migration tool (lives only on the `supabase-copy` branch, never on main): copies every app
 // table from the Neon database (POSTGRES_URL_NON_POOLING, opened READ ONLY in a REPEATABLE READ snapshot)
 // into the database the app is configured for (DATABASE_URL = Supabase), then verifies row counts and a
-// content checksum per table. Guarded by a one-time COPY_TOKEN. Returns only counts/booleans, never rows.
+// content checksum per table. Guarded by x-copy-token = SHA-256(DATABASE_URL). Returns only counts/booleans, never rows.
 //   GET  ?mode=inspect   – compare source vs target, change nothing
 //   POST ?mode=copy      – replace the target's data with the source's
 import crypto from "node:crypto";
@@ -13,10 +13,13 @@ export const maxDuration = 60;
 
 type Q = (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>;
 const qi = (n: string) => `"${n.replace(/"/g, '""')}"`;
+// No extra secret to manage: the token is SHA-256(DATABASE_URL) in hex, which only someone who already holds the
+// Supabase connection string can compute (  printf %s "$SUPABASE_POOLER_URL" | sha256sum  ).
 const authorized = (req: Request) => {
-  const want = process.env.COPY_TOKEN;
+  const url = process.env.DATABASE_URL;
+  if (!url) return false;
+  const want = crypto.createHash("sha256").update(url).digest("hex");
   const got = req.headers.get("x-copy-token") ?? "";
-  if (!want || want.length < 24) return false;
   const a = Buffer.from(got), b = Buffer.from(want);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
