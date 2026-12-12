@@ -52,7 +52,7 @@ type MenuUser = { id: number; name: string; email: string };
 export function MobileTopBar({ user, devMailbox }: { user: MenuUser | null; devMailbox: boolean }) {
   const title = usePageTitle();
   return (
-    <header className="pt-safe sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur md:hidden" data-testid="mobile-topbar">
+    <header className="app-chrome pt-safe sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur md:hidden" data-testid="mobile-topbar">
       <div className="flex h-14 items-center gap-3 px-4">
         <Link href="/" aria-label="Splitly home" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-600 text-lg font-bold text-white">÷</Link>
         <p className="min-w-0 flex-1 truncate text-base font-bold text-slate-900">{title}</p>
@@ -132,7 +132,7 @@ export function BottomTabBar() {
   return (
     <nav
       aria-label="Main"
-      className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
+      className="app-chrome pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur md:hidden"
       data-testid="bottom-tabs"
     >
       <ul className="grid grid-cols-6">
@@ -175,7 +175,7 @@ export function AddExpenseFab() {
       href={href}
       aria-label={personal ? "Add personal expense" : "Add expense"}
       data-testid="fab-add-expense"
-      className="fixed right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-5 font-semibold text-white shadow-lg shadow-brand-900/25 transition active:scale-95 active:bg-brand-700 data-[pending]:bg-brand-700 md:hidden"
+      className="app-chrome fixed right-4 z-30 flex h-14 items-center gap-2 rounded-full bg-brand-600 pl-4 pr-5 font-semibold text-white shadow-lg shadow-brand-900/25 transition active:scale-95 active:bg-brand-700 data-[pending]:bg-brand-700 md:hidden"
       style={{ bottom: "calc(4rem + env(safe-area-inset-bottom) + 0.875rem)" }}
     >
       <Plus size={22} strokeWidth={2.5} /> {personal ? "Personal" : "Expense"}

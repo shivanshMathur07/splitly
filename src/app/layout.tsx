@@ -4,6 +4,7 @@ import "./globals.css";
 import { Nav } from "@/components/nav";
 import { TitleProvider } from "@/components/shell/page-title";
 import { NavProgress } from "@/components/shell/tap-link";
+import { PwaProvider } from "@/components/pwa-provider";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -28,6 +29,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: "#0d9488",
+  colorScheme: "light",
 };
 
 export default function RootLayout({ children, modal }: { children: React.ReactNode; modal: React.ReactNode }) {
@@ -35,11 +37,13 @@ export default function RootLayout({ children, modal }: { children: React.ReactN
     <html lang="en" className={jakarta.variable}>
       <body className="min-h-screen font-sans">
         <NavProgress />
-        <TitleProvider>
-          <Nav />
-          <main className="mx-auto max-w-6xl px-4 pb-[calc(9rem+env(safe-area-inset-bottom))] pt-4 md:pb-6 md:pt-6">{children}</main>
-          {modal}
-        </TitleProvider>
+        <PwaProvider>
+          <TitleProvider>
+            <Nav />
+            <main className="mx-auto max-w-6xl px-4 pb-[calc(9rem+env(safe-area-inset-bottom))] pt-4 md:pb-6 md:pt-6">{children}</main>
+            {modal}
+          </TitleProvider>
+        </PwaProvider>
       </body>
     </html>
   );
