@@ -130,10 +130,21 @@ const REQUEST_RE = /\b(?:has\s+requested|requested\s+(?:money|rs|inr|₹)|collec
 
 const REFUND_RE = /\b(?:refund(?:ed)?|cash\s*back|revers(?:ed|al)|charge\s*back|returned\s+to\s+your)\b/i;
 
-const DEBIT_RE =
-  /\b(?:debited|debit(?:ed)?\s+(?:of|for|by|with)|spent|paid|withdrawn|withdrawal|purchased?|charged|sent|transferred|deducted|used\s+(?:at|for|on|in)|txn\s+(?:of|for)|transaction\s+of|trf\s+to|dr\.?\s+(?:from|by|for)|auto[\s-]?debited|payment\s+of\s+(?:rs|inr|₹)[^.]{0,40}?(?:to|towards|for)\b|you\s+(?:have\s+)?made\s+a\s+(?:payment|transaction))/i;
+/** Cashback mentioned only as an offer ("Get up to 10% cashback", "cashback offer"), not a credit that happened. */
+const CASHBACK_OFFER_RE =
+  /\b(?:get|earn|win|grab|enjoy|avail|unlock)\b[^.]{0,40}?\bcash\s*back|\b(?:up\s*to|upto|flat)\s+\d+%\s*(?:cash\s*back|off)|\bcash\s*back\s+(?:offer|on\s+(?:your\s+)?(?:next|every|all))|\b\d+%\s*cash\s*back\b/i;
 
-const CREDIT_RE = /\b(?:credited|credit(?:ed)?\s+(?:of|by|with|for)|received|deposited|cr\.?\s+(?:to|by)|added\s+to\s+your)\b/i;
+/** Completed money movement, used to keep real transactions that merely carry a promo footer. */
+const STRONG_TXN_RE =
+  /\b(?:debited|debit|spent|paid|withdrawn|withdrawal|credited|refund(?:ed)?|reversed|reversal|sent|transferred|deducted|charged|purchased?|txn|transaction|trf)\b|\b[dc]r\.?\s+(?:rs|inr|₹|\d)|\bupi[\/\-][dc]r[\/\-]/i;
+
+const PENDING_RE = /\b(?:is\s+pending|pending\s+(?:confirmation|approval)|awaiting\s+(?:confirmation|approval)|being\s+processed)\b/i;
+
+const DEBIT_RE =
+  /\b(?:debited|debit(?:ed)?\s+(?:of|for|by|with|to)|has\s+a\s+debit|debit\s+(?:by\s+)?transfer|spent|paid|withdrawn|withdrawal|purchased?|charged|sent(?!\s+to\s+your)|transferred|deducted|used\s+(?:at|for|on|in)|txn\s+(?:of|for|done)|transaction\s+(?:of|for)|trf\s+to|auto[\s-]?debited|payment\s+of\s+(?:rs|inr|₹)[^.]{0,40}?(?:to|towards|for)\b|you\s+(?:have\s+)?made\s+a\s+(?:payment|transaction))\b|\bdr\.?(?=\s*[:\-]?\s*(?:rs|inr|₹|\d))|\bupi[\/\-]dr[\/\-]|\bdr[\/\-](?=\d)/i;
+
+const CREDIT_RE =
+  /\b(?:credited|credit(?:ed)?\s+(?:of|by|with|for)|received|deposited|added\s+to\s+your|sent\s+to\s+your)\b|\bcr\.?(?=\s*[:\-]?\s*(?:rs|inr|₹|\d|to\b|by\b))|\bupi[\/\-]cr[\/\-]|\bcr[\/\-](?=\d)/i;
 
 const CC_BILL_RE =
   /\b(?:credit\s*card\s*(?:bill|payment|repayment|dues?|pymt|pay)|(?:cc|card)\s*(?:bill|repayment|pymt)|bill\s*pay(?:ment)?\s+(?:for|towards|to)\s+(?:your\s+)?(?:\w+\s+){0,3}(?:credit\s*)?card|towards\s+(?:your\s+)?(?:\w+\s+){0,3}credit\s*card|cred(?:\s*club|\.club|club|pay|@|\b(?=\s*(?:credited|via|upi)))|dreamplug|cheq\b|card\s*payment\s+(?:to|towards)|payment\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,.]+\s+)?(?:has\s+been\s+|is\s+)?(?:received|credited)\s+(?:on|to|in|towards|for|against)\s+(?:your\s+)?(?:\w+\s+){0,3}(?:credit\s*)?card|received\s+(?:a\s+)?payment\s+of.{0,60}?card|(?:credit\s*)?card.{0,40}?(?:payment|repayment)\s+(?:of\s+(?:rs\.?|inr|₹)?\s*[\d,.]+\s+)?(?:received|credited))/i;
@@ -145,7 +156,14 @@ const SELF_TRANSFER_RE = /\b(?:self[\s-]*transfer|own\s*a(?:ccount|\/c|cct)|inte
 const NUM = String.raw`(\d[\d,]*(?:\.\d{1,2})?)`;
 const PREFIX_AMT = new RegExp(String.raw`(?:₹|\brs\.?|\binr\.?)\s*[:\-]?\s*` + NUM, "i");
 const SUFFIX_AMT = new RegExp(NUM + String.raw`\s*(?:inr|rs\.?|rupees)\b`, "i");
-const BARE_AMT = new RegExp(String.raw`\b(?:debited|credited|spent|paid)\s+(?:by|for|with|of)\s+` + NUM, "i");
+const BARE_AMT = new RegExp(
+  String.raw`\b(?:debited|credited|spent|paid|sent|withdrawn|deducted|charged|transferred|dr|cr)\.?\s+(?:(?:by|for|with|of)\s+)?` + NUM,
+  "i",
+);
+const BARE_AMT_BEFORE = new RegExp(
+  NUM + String.raw`\s+(?:(?:has|have|was|is|had)\s+been\s+|been\s+|was\s+|is\s+)?(?:debited|credited|spent|paid|withdrawn|deducted|charged|sent)\b`,
+  "i",
+);
 const BALANCE_RE = /\b(?:avl\.?|avail(?:able)?|current|closing|clear|total|new|updated|remaining)\s*(?:credit\s*)?(?:bal(?:ance)?|limit|lmt)\b|\bbal(?:ance)?\s*(?:is|:|rs|inr|₹)/i;
 
 function toCents(s: string): number | null {
@@ -158,7 +176,7 @@ function toCents(s: string): number | null {
 /** The transaction amount in paise, never the trailing balance / available limit. */
 export function extractAmountCents(text: string): number | null {
   const head = text.split(BALANCE_RE)[0];
-  for (const re of [PREFIX_AMT, SUFFIX_AMT, BARE_AMT]) {
+  for (const re of [PREFIX_AMT, SUFFIX_AMT, BARE_AMT, BARE_AMT_BEFORE]) {
     const m = head.match(re);
     if (m) return toCents(m[1]);
   }
@@ -170,7 +188,7 @@ export function extractAmountCents(text: string): number | null {
 /** Masked account / card numbers in order of appearance, e.g. XX1234, X123, *5678, ending 9012. */
 export function extractLast4Digits(text: string): string[] {
   const out: string[] = [];
-  const re = /(?:(?:x{1,}|\*{1,}|•{1,})\s*|ending\s+(?:with\s+|in\s+)?|(?:a\/c|acct|account|card)\s*(?:no\.?|number)?\s*[:.]?\s*(?:x+|\*+)?)(\d{3,4})\b/gi;
+  const re = /(?:(?:x{1,}|\*{1,}|•{1,}|\.{2,}|…)[.\s]*|ending\s+(?:with\s+|in\s+)?|(?:a\/c|acct|account|card|ac)\s*(?:no\.?|number)?\s*[:.]?\s*(?:x+|\*+|\.{2,})?)(\d{3,4})\b/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) if (!out.includes(m[1])) out.push(m[1]);
   return out;
@@ -184,7 +202,7 @@ const sameDigits = (last4: string | null, seen: string) => {
 };
 
 const BANK_ALIASES: string[][] = [
-  ["prathama", "pupgb", "upgb", "upgbnk", "up gramin", "uttar pradesh gramin"],
+  ["prathama", "prthma", "pupgb", "upgb", "upgbnk", "up gramin", "uttar pradesh gramin"],
   ["icici", "icicib", "icicit"],
   ["slice", "slicei", "slceit", "nesfb", "north east small finance"],
   ["hdfc", "hdfcbk", "hdfcba"],
@@ -203,9 +221,64 @@ const BANK_ALIASES: string[][] = [
   ["rbl", "rblbnk"],
   ["amex", "american express"],
   ["onecard", "one card"],
-  ["paytm", "paytmb"],
+  ["paytm", "paytmb", "paytm payments"],
   ["phonepe"],
+  ["boi", "boiind", "bank of india"],
+  ["indian bank", "indbnk", "idib"],
+  ["central bank", "cbin", "centbk"],
+  ["iob", "iobchn", "indian overseas"],
+  ["uco", "ucobnk"],
+  ["mahabk", "bank of maharashtra", "maharashtra bank"],
+  ["psb", "psbank", "punjab & sind", "punjab and sind"],
+  ["equitas", "equtas"],
+  ["ujjivan", "ujjivn"],
+  ["jana", "janabk", "jana small finance"],
+  ["suryoday"],
+  ["utkarsh"],
+  ["esaf"],
+  ["fincare"],
+  ["capital small finance"],
+  ["jupiter", "jupitr"],
+  ["fi money", "fibank", "fi federal"],
+  ["airtel payments", "airbnk", "airtel bank"],
+  ["ippb", "ipbmsg", "india post payments"],
+  ["fino", "finobk"],
+  ["jio payments", "jiopay"],
+  ["karnataka bank", "kblbnk", "ktkb"],
+  ["south indian", "sibsms", "sib"],
+  ["karur vysya", "kvb"],
+  ["city union", "cubank", "cub"],
+  ["dcb", "dcbank"],
+  ["bandhan", "bandhn"],
+  ["csb bank", "csb"],
+  ["tamilnad mercantile", "tmb"],
+  ["dhanlaxmi"],
+  ["jk bank", "jammu"],
+  ["karnataka gramin", "karnataka vikas grameena"],
+  ["baroda up", "baroda rajasthan", "aryavart", "gramin bank", "gramin"],
 ];
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Alias groups mentioned in a piece of text. Short aliases need letter boundaries; longer ones may sit inside sender IDs like HDFCBK. */
+function aliasGroups(text: string): Set<number> {
+  const low = text.toLowerCase();
+  const hits = new Set<number>();
+  BANK_ALIASES.forEach((aliases, i) => {
+    for (const a of aliases) {
+      if (a.length < 3) continue;
+      const hit =
+        a.length <= 4 && !a.includes(" ")
+          ? new RegExp("(?:^|[^a-z])" + escapeRe(a) + "(?:[^a-z]|$)").test(low)
+          : low.includes(a);
+      if (hit) {
+        hits.add(i);
+        break;
+      }
+    }
+  });
+  return hits;
+}
 
 function bankTokens(bankName: string): string[] {
   const low = bankName.toLowerCase().trim();
@@ -258,6 +331,10 @@ export function matchBankAccount(
   const firstDigits = digits[0];
   const kind = kindOf(seg) ?? kindOf(text);
 
+  // Which bank sent this SMS? Sender ID first, then the part of the body that describes the source account.
+  const senderGroups = aliasGroups(snd);
+  const smsGroups = senderGroups.size ? senderGroups : aliasGroups(segLow);
+
   const scored = active.map((acc) => {
     const tokens = [...new Set([...bankTokens(acc.bank_name), ...keywordsOf(acc)])];
     const inSender = tokens.some((t) => snd.includes(t));
@@ -265,11 +342,18 @@ export function matchBankAccount(
     const inBody = tokens.some((t) => body.includes(t));
     const digitHit = Boolean(firstDigits && sameDigits(acc.last4, firstDigits));
     const digitMiss = Boolean(firstDigits && acc.last4 && !digitHit);
+    const named = inSender || inSeg || inBody;
+    const accGroups = aliasGroups(acc.bank_name + " " + acc.match_keywords + " " + acc.name);
+    const sameBank = [...accGroups].some((g) => smsGroups.has(g));
+    // The SMS clearly comes from a known bank, and this account belongs to a different bank (or is a custom
+    // bank that isn't named anywhere in the SMS): a coincidental last4 match must not claim it.
+    const otherBank = smsGroups.size > 0 && !sameBank && (accGroups.size > 0 || !named);
     let score = 0;
     if (inSender) score += 40;
     if (inSeg) score += 30;
     else if (inBody) score += 15;
-    if (digitHit) score += 100;
+    if (digitHit && !otherBank) score += 100;
+    if (sameBank && digitHit) score += 30;
     if (score > 0) {
       if (digitMiss) score -= 25;
       if (kind) {
@@ -291,12 +375,14 @@ export function matchBankAccount(
 
 // ───────── merchant ─────────
 
-const STOP = String.raw`(?=\s+(?:on|via|using|from|ref|refno|ref\s*no|utr|avl|avail|bal|if|not\s+you|call|upi\s*ref|upi:|for\s+(?:rs|inr|₹)|with|dated|dt|is|has|was|thru|through|by|at\s+\d)\b|\s*[;,(]|\.\s|\.$|\s+-\s|$)`;
+const STOP = String.raw`(?=\s+(?:on|via|using|from|ref|refno|ref\s*no|utr|avl|avail|bal|if|not\s+you|call|upi\s*ref|upi:|for\s+(?:rs|inr|₹)|with|dated|dt|is|has|was|thru|through|by|at\s+\d)\b|\s*[;,(]|\.\s|\.$|\.(?=[A-Za-z])|\s+-\s|$)`;
 
 function cleanMerchant(raw: string): string {
   let s = squash(raw)
     .replace(/^(?:upi[\/\-:\s]*(?:p2[ma][\/\-])?(?:\d+[\/\-])?|vpa\s+|m\/s\.?\s+|mr\.?\s+|mrs\.?\s+|ms\.?\s+|to\s+|at\s+|towards\s+|from\s+|by\s+|for\s+)/i, "")
-    .replace(/^(?:bil|neft|imps|pos|ecom|vin|vsi|ips|mmt)[\/\-*\s]+/i, "");
+    .replace(/^(?:bil|neft|imps|rtgs|pos|ecom|vin|vsi|ips|mmt|inf)[\/\-*\s]+/i, "")
+    .replace(/^(?:upi\s+)?(?:mandate|autopay|e-?mandate)\s+/i, "")
+    .replace(/\s*-\s*(?:slice|ippb|(?:[a-z&.]+\s+){0,4}bank(?:\s+of\s+[a-z]+)?)\s*$/i, "");
   if (/^a\/c\b/i.test(s)) return s;
   if (s.includes("/")) {
     const parts = s.split("/").map((p) => p.trim()).filter(Boolean);
@@ -307,12 +393,13 @@ function cleanMerchant(raw: string): string {
   return s;
 }
 
-const NOT_MERCHANT = /^(?:your|the|you|a\/c|acct|account|ac|rs|inr|card|bank|credit|debit|date|time|upi|imps|neft|rtgs|transfer|trf|payment|txn|transaction|dispute|block|report|know|check|view|avoid|opt|mobile|call|sms|help|any|info)\b/i;
+const NOT_MERCHANT = /^(?:your|the|you|a\/c|acct|account|ac|rs|inr|card|bank|credit|debit|date|time|upi|imps|neft|rtgs|transfer|trf|payment|txn|transaction|dispute|block|report|know|check|view|avoid|opt|mobile|call|sms|help|any|info|reversal|reversed|refund|cashback|salary|upi\s+reversal)\b/i;
 
 function acceptable(s: string): boolean {
   if (s.length < 2 || !/[a-z]/i.test(s)) return false;
   if (NOT_MERCHANT.test(s)) return false;
   if (/^(?:x+|\*+)\d+/i.test(s)) return false;
+  if (/^(?:mob(?:ile)?\s*(?:bk|banking)|ref(?:erence)?\s*(?:no|number)?\b|imps|neft)/i.test(s)) return false;
   if (/^(?:rs|inr|₹)\.?\s*\d/i.test(s)) return false;
   if (/\b(?:bank\s+)?(?:a\/c|acct|account|card)\s*(?:no\.?\s*)?(?:x+|\*+)?\d{3,4}/i.test(s)) return false;
   if (/^\d{1,2}[-/ ](?:\d{1,2}|[a-z]{3})[-/ ]\d{2,4}/i.test(s)) return false;
@@ -325,10 +412,14 @@ const P = (src: string) => new RegExp(src, "i");
 const MERCHANT_PATTERNS: RegExp[] = [
   // ICICI savings: "...; ZOMATO credited. UPI:..."
   P(String.raw`;\s*` + M + String.raw`\s+credited\b`),
-  // UPI/P2M/123456/ZOMATO or UPI-ZOMATO-...
-  P(String.raw`\bupi[\/\-](?:p2[ma][\/\-])?(?:\d{6,}[\/\-])?` + M + STOP),
-  // Info: BIL*AMAZON / Info: UPI-...
-  P(String.raw`\binfo\s*[:\-]\s*` + M + STOP),
+  // UPI/P2M/123456/ZOMATO, UPI/DR/123456/DMART or UPI-ZOMATO-...
+  P(String.raw`\bupi[\/\-](?:p2[ma][\/\-]|[dc]r[\/\-])?(?:\d{6,}[\/\-])?` + M + STOP),
+  // IMPS/436212345/LANDLORD, NEFT*..., RTGS/...
+  P(String.raw`\b(?:imps|neft|rtgs)[\/\-*](?:[a-z]{1,4}[\/\-*])?(?:\d{5,}[\/\-*])?` + M + STOP),
+  // Info: BIL*AMAZON / Info: UPI-... / InfoINF*NEFT*LANDLORD
+  P(String.raw`\binfo\s*[:\-]?\s*` + M + STOP),
+  // reversal from SWIGGY
+  P(String.raw`\brevers(?:ed|al)\s+(?:of\s+)?(?:from|by)\s+` + M + STOP),
   // ICICI card: "on 28-Dec-26 on AMAZON."
   P(String.raw`\bon\s+\d{1,2}[-\/ ][a-z0-9]{2,3}[-\/ ]\d{2,4}\s+on\s+` + M + STOP),
   // Refund of Rs 399 from AMAZON
@@ -337,6 +428,8 @@ const MERCHANT_PATTERNS: RegExp[] = [
   P(String.raw`\b(?:trf\s+to|transferred\s+to|paid\s+to|sent\s+to|to\s+vpa|to|towards)\s+` + M + STOP),
   // at ZOMATO
   P(String.raw`\bat\s+` + M + STOP),
+  // Axis card: "... 28-12-26 12:10:22 IST MYNTRA Avl Lmt ..."
+  P(String.raw`\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:ist)?\s+` + M + String.raw`(?=\s+(?:avl|avail|bal|not\s+you|if)\b|\.|$)`),
   // VPA foo@okicici
   P(String.raw`\b(?:vpa|upi\s*id)\s*[:\-]?\s*([A-Za-z0-9._-]+@[A-Za-z0-9.]+)`),
   // for ZOMATO
@@ -517,11 +610,14 @@ export function parseBankSms(payload: SmsPayload, accounts: BankAccountRecord[],
   if (REQUEST_RE.test(core)) return ignore("payment_request");
   if (REMINDER_RE.test(core)) return ignore("payment_reminder");
 
-  const isRefund = REFUND_RE.test(core);
+  // "debited ... Get up to 10% cashback" is a spend with a promo footer, not a refund.
+  const isRefund = REFUND_RE.test(core) && !(CASHBACK_OFFER_RE.test(core) && !/\b(?:refund(?:ed)?|revers(?:ed|al)|charge\s*back)\b/i.test(core));
   if (FAILED_RE.test(core) && !isRefund) return ignore("failed_or_declined");
 
   const direction = directionOf(core);
-  if (PROMO_RE.test(core) && !(direction && /\b(?:debited|spent|credited)\b/i.test(core))) return ignore("promotional");
+  if (PENDING_RE.test(core) && !FAILED_RE.test(core)) return ignore("pending");
+  const promo = PROMO_RE.test(core) || CASHBACK_OFFER_RE.test(core);
+  if (promo && !(direction && STRONG_TXN_RE.test(core))) return ignore("promotional");
   if (!direction && !isRefund) return ignore(BALANCE_RE.test(core) || /\bbalance\b/i.test(core) ? "balance_alert" : "no_transaction_verb");
 
   const amountCents = extractAmountCents(core);

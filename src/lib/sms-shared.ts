@@ -84,5 +84,6 @@ export const SAMPLE_TEST_SMS = [
   },
 ] as const;
 
-export const MACRODROID_REGEX = "(?i)(debited|spent|paid|withdrawn|credited|refund)";
+export const MACRODROID_REGEX =
+  "(?i)(debited|debit|spent|paid|withdrawn|withdrawal|credited|refund|reversed|reversal|cashback|sent|transferred|deducted|charged|purchase|used at|used for|txn|transaction|trf|\\bdr\\b|\\bcr\\b|auto-?debited)";
 export const MACRODROID_BODY = '{"sender":"{sms_number}","text":"{sms_message}","received_at":"{hour}:{minute}"}';
