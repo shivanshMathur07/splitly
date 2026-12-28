@@ -85,7 +85,7 @@ describe("migration v6 on a database that is already in production (v5)", () => 
     const before = await d.query("SELECT id, name, icon FROM categories ORDER BY id", []);
     expect(before.length).toBe(33);
 
-    expect(await migrate(d)).toEqual([6, 7]);
+    expect(await migrate(d)).toEqual([6, 7, 8]);
     expect(await migrate(d)).toEqual([]); // idempotent
 
     const after = await d.query("SELECT id, parent_id, name, icon FROM categories ORDER BY id", []);
@@ -148,7 +148,7 @@ describe("migration v6 on a database that is already in production (v5)", () => 
 describe("fresh database", () => {
   it("gets the whole catalog from the migrations alone", async () => {
     const d = await pgliteDriver("memory://");
-    expect(await migrate(d)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(await migrate(d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     const [{ n }] = (await d.query("SELECT COUNT(*) AS n FROM categories", [])) as { n: number }[];
     expect(Number(n)).toBe(CATEGORY_COUNT);
     expect((await d.query("SELECT name FROM categories WHERE id = 1", []))[0]!.name).toBe("General");

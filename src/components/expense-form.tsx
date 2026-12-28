@@ -33,6 +33,8 @@ export interface ExpenseInitial {
   seed: number;
 }
 
+export type ExpensePrefill = Pick<ExpenseInitial, "description" | "amount" | "currency" | "date" | "categoryId" | "notes">;
+
 // India date, identical on the server render and in the browser (no hydration drift, no device-TZ surprises).
 const today = () => todayIST();
 
@@ -60,6 +62,8 @@ export function ExpenseForm({
   defaultCurrency,
   initial,
   inSheet = false,
+  prefill,
+  fromPersonalId,
 }: {
   me: Person;
   groups: GroupOption[];
@@ -70,18 +74,21 @@ export function ExpenseForm({
   initial?: ExpenseInitial;
   /** Rendered inside a bottom sheet: pins the submit button to the sheet's bottom edge. */
   inSheet?: boolean;
+  /** Values for a new expense created from a personal expense. */
+  prefill?: ExpensePrefill;
+  fromPersonalId?: number;
 }) {
   const [groupId, setGroupId] = useState<number | null>(initial ? initial.groupId : defaultGroupId);
   const group = groups.find((g) => g.id === groupId) ?? null;
   const people: Person[] = useMemo(() => (group ? group.members : [me, ...friends]), [group, me, friends]);
   const nameOf = (id: number) => (id === me.id ? "You" : people.find((p) => p.id === id)?.name ?? `#${id}`);
 
-  const [description, setDescription] = useState(initial?.description ?? "");
-  const [amount, setAmount] = useState(initial?.amount ?? "");
-  const [currency, setCurrency] = useState(initial?.currency ?? group?.currency ?? defaultCurrency);
-  const [date, setDate] = useState(initial?.date ?? today());
-  const [categoryId, setCategoryId] = useState<number | null>(initial?.categoryId ?? 1);
-  const [notes, setNotes] = useState(initial?.notes ?? "");
+  const [description, setDescription] = useState(initial?.description ?? prefill?.description ?? "");
+  const [amount, setAmount] = useState(initial?.amount ?? prefill?.amount ?? "");
+  const [currency, setCurrency] = useState(initial?.currency ?? prefill?.currency ?? group?.currency ?? defaultCurrency);
+  const [date, setDate] = useState(initial?.date ?? prefill?.date ?? today());
+  const [categoryId, setCategoryId] = useState<number | null>(initial?.categoryId ?? prefill?.categoryId ?? 1);
+  const [notes, setNotes] = useState(initial?.notes ?? prefill?.notes ?? "");
   const [splitType, setSplitType] = useState<SplitType>(initial?.splitType ?? "equal");
   const [included, setIncluded] = useState<number[]>(
     initial ? initial.participants.map((p) => p.userId) : group ? group.members.map((m) => m.id) : [me.id],
@@ -157,6 +164,7 @@ export function ExpenseForm({
       participants: entries as { userId: number; value: number }[],
       payers,
       seed,
+      ...(fromPersonalId ? { fromPersonalId } : {}),
     };
     startTransition(async () => {
       const res = await saveExpenseAction(payload);
@@ -280,7 +288,7 @@ export function ExpenseForm({
       </div>
 
       <div className={inSheet ? "sticky bottom-0 -mx-5 flex flex-col gap-2 border-t border-slate-100 bg-white/95 px-5 pb-1 pt-3 backdrop-blur md:static md:mx-0 md:flex-row md:items-center md:border-0 md:p-0" : "flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3"}>
-        <button className="btn w-full sm:w-auto" disabled={pending}>{pending ? "Saving…" : initial ? "Save changes" : "Add expense"}</button>
+        <button className="btn w-full sm:w-auto" disabled={pending}>{pending ? "Saving…" : initial ? "Save changes" : fromPersonalId ? "Save as split expense" : "Add expense"}</button>
         {error && <p className="text-sm text-rose-600" role="alert">{error}</p>}
       </div>
     </form>

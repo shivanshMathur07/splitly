@@ -26,7 +26,10 @@ export default async function EditPersonalExpensePage({ params }: { params: Prom
         {e.deleted_at ? (
           <div data-testid="personal-deleted">
             <h1 className="h1">{e.description}</h1>
-            <p className="muted mb-4">This personal expense was deleted.</p>
+            <p className="muted mb-4">{e.moved_to_expense_id ? "This personal expense was moved to a split expense." : "This personal expense was deleted."}</p>
+            {e.moved_to_expense_id && (
+              <TapLink href={`/expenses/${e.moved_to_expense_id}`} className="btn-secondary mb-3" data-testid="moved-to-split-link">Open the split expense</TapLink>
+            )}
             <form action={deletePersonalExpenseAction}>
               <input type="hidden" name="id" value={e.id} />
               <input type="hidden" name="restore" value="1" />
@@ -50,6 +53,11 @@ export default async function EditPersonalExpensePage({ params }: { params: Prom
                 method: e.payment_method,
               }}
             />
+            {e.txn_type !== "refund" && e.txn_type !== "self_transfer" && (
+              <TapLink href={`/expenses/new?fromPersonal=${e.id}`} className="btn-secondary mt-3 w-full" data-testid="move-to-split">
+                Move to Split / group
+              </TapLink>
+            )}
             <form action={deletePersonalExpenseAction} className="mt-3">
               <input type="hidden" name="id" value={e.id} />
               <button className="btn-danger w-full" data-testid="delete-personal">Delete this expense</button>

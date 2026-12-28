@@ -12,6 +12,9 @@ import {
   listSmsIngestLogs,
   updateWebhookSettings,
 } from "../src/lib/sms-service";
+import * as personal from "../src/lib/personal";
+import * as svc from "../src/lib/services";
+import { getMovablePersonal, reconcileAfterSplitCreated } from "../src/lib/spend-move";
 import { getDailyBrief, renderDailyBriefEmail, runScheduledDailyBriefs, sendDailyBriefEmail } from "../src/lib/daily-brief";
 import { getSpending, quickUpdatePersonalCategory } from "../src/lib/personal";
 import { POST as smsWebhookPost } from "../src/app/api/webhooks/sms/route";
@@ -577,5 +580,115 @@ describe("SMS webhook, cross-account self-transfer, daily brief & cron (PGlite E
 
     // Clean up dev_mailbox just to be tidy
     await run("DELETE FROM dev_mailbox");
+  });
+});
+
+describe("move personal spends to split and two-way duplicate prevention", () => {
+  let me = 0;
+  let friend = 0;
+  let n = 0;
+
+  const split = (over: Partial<svc.ExpenseInput> = {}, payer = me): Promise<number> =>
+    svc.createExpense(me, {
+      groupId: null,
+      description: "Group lunch",
+      amount: 100000,
+      currency: "INR",
+      date: "2026-12-28",
+      categoryId: null,
+      splitType: "equal",
+      participants: [{ userId: me, value: 0 }, { userId: friend, value: 0 }],
+      payers: [{ userId: payer, paid: 100000 }],
+      ...over,
+    });
+
+  const sms = (text: string, at = "2026-12-28T13:00:00+05:30") =>
+    ingestSmsForUser(me, { sender: "AX-ICICIT", text, received_at: at }, { now: FIXED_NOW });
+  const lunchSms = (amt = "1,000.00") => "ICICI Bank Acct XX1122 debited for Rs " + amt + " on 28-Dec-26; GROUP LUNCH credited. UPI:536212345678.";
+  const live = async (id: number) => (await get<{ deleted_at: string | null; moved_to_expense_id: number | null }>("SELECT deleted_at, moved_to_expense_id FROM personal_expenses WHERE id = ?", id))!;
+  const personalCount = async () => Number((await get<{ n: number }>("SELECT COUNT(*) AS n FROM personal_expenses WHERE user_id = ? AND deleted_at IS NULL", me))!.n);
+
+  beforeEach(async () => {
+    await run("UPDATE sms_webhook_configs SET daily_brief_enabled = FALSE");
+    me = await insert("INSERT INTO users (email, name, default_currency, joined_at) VALUES (?, 'Me', 'INR', utc_now())", "mover" + ++n + "@example.com");
+    friend = await insert("INSERT INTO users (email, name, default_currency, joined_at) VALUES (?, 'Friend', 'INR', utc_now())", "friend" + n + "@example.com");
+    await run("INSERT INTO friendships (user_id, friend_id) VALUES (?, ?), (?, ?)", me, friend, friend, me);
+    await createBankAccount(me, { name: "ICICI Bank Savings", bank_name: "ICICI Bank", account_type: "savings", last4: "1122", match_keywords: "icici" });
+  });
+
+  afterAll(() => closeDb());
+
+  it("moves an SMS personal spend to a split expense, and a retry of the SMS doesn't bring it back", async () => {
+    const r = await sms(lunchSms());
+    expect(r.status).toBe("ingested");
+    const splitId = await split();
+    expect(await reconcileAfterSplitCreated(me, splitId, r.expenseId)).toBe("moved");
+    expect(await live(r.expenseId!)).toMatchObject({ moved_to_expense_id: splitId });
+    expect((await live(r.expenseId!)).deleted_at).not.toBeNull();
+    expect(await personalCount()).toBe(0);
+
+    const again = await sms(lunchSms());
+    expect(again.status).toBe("duplicate");
+    expect(await personalCount()).toBe(0);
+    const log = await get<{ split_expense_id: number; ignore_reason: string }>("SELECT split_expense_id, ignore_reason FROM sms_ingest_logs WHERE personal_expense_id = ?", r.expenseId!);
+    expect(log).toMatchObject({ split_expense_id: splitId, ignore_reason: "moved_to_split:" + splitId });
+  });
+
+  it("moves a manual personal expense too, and won't move someone else's", async () => {
+    const pid = await personal.createPersonalExpense(me, { description: "Lunch", amount: 100000, currency: "INR", date: "2026-12-28", categoryId: null });
+    expect(await getMovablePersonal(friend, pid)).toBeUndefined();
+    const splitId = await split();
+    expect(await reconcileAfterSplitCreated(friend, splitId, pid)).toBeNull();
+    expect((await live(pid)).deleted_at).toBeNull();
+    expect(await reconcileAfterSplitCreated(me, splitId, pid)).toBe("moved");
+    expect((await live(pid)).deleted_at).not.toBeNull();
+  });
+
+  it("split added first: a matching SMS later is logged, not added to Spending", async () => {
+    const splitId = await split({ date: "2026-12-27" }); // one day earlier still matches
+    const r = await sms(lunchSms());
+    expect(r.status).toBe("ignored");
+    expect(r.ignoreReason).toBe("already_in_split");
+    expect(r.splitExpenseId).toBe(splitId);
+    expect(await personalCount()).toBe(0);
+    const log = await get<{ status: string; split_expense_id: number }>("SELECT status, split_expense_id FROM sms_ingest_logs WHERE id = ?", r.logId);
+    expect(log).toMatchObject({ status: "ignored", split_expense_id: splitId });
+
+    // A second SMS with the same amount isn't swallowed by the already-claimed split expense.
+    const second = await sms(lunchSms().replace("GROUP LUNCH", "DINNER"));
+    expect(second.status).toBe("ingested");
+  });
+
+  it("SMS first: a matching split expense added later removes the SMS duplicate", async () => {
+    const r = await sms(lunchSms());
+    const splitId = await split({ date: "2026-12-29" });
+    expect(await reconcileAfterSplitCreated(me, splitId)).toBe("auto_removed");
+    const row = await live(r.expenseId!);
+    expect(row.deleted_at).not.toBeNull();
+    expect(row.moved_to_expense_id).toBe(splitId);
+    const log = await get<{ ignore_reason: string }>("SELECT ignore_reason FROM sms_ingest_logs WHERE personal_expense_id = ?", r.expenseId!);
+    expect(log!.ignore_reason).toBe("auto_removed_duplicate_of_split:" + splitId);
+  });
+
+  it("doesn't match a different payer, a different amount, more than a day apart, or manual personal spends", async () => {
+    // Different payer
+    await split({}, friend);
+    expect((await sms(lunchSms())).status).toBe("ingested");
+
+    // Different amount
+    const other = await sms(lunchSms("750.00"));
+    expect(other.status).toBe("ingested");
+
+    // Two days apart
+    const old = await sms(lunchSms("640.00"), "2026-12-20T13:00:00+05:30");
+    await split({ amount: 64000, date: "2026-12-22", payers: [{ userId: me, paid: 64000 }] });
+    expect(await reconcileAfterSplitCreated(me, (await get<{ id: number }>("SELECT MAX(id) AS id FROM expenses"))!.id)).toBeNull();
+    expect((await live(old.expenseId!)).deleted_at).toBeNull();
+
+    // Manual personal spends are never auto-removed
+    const manual = await personal.createPersonalExpense(me, { description: "Cash", amount: 55500, currency: "INR", date: "2026-12-28", categoryId: null });
+    const s2 = await split({ amount: 55500, payers: [{ userId: me, paid: 55500 }] });
+    expect(await reconcileAfterSplitCreated(me, s2)).toBeNull();
+    expect((await live(manual)).deleted_at).toBeNull();
   });
 });

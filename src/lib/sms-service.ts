@@ -5,6 +5,7 @@ import { listCategories, SplitError } from "./services";
 import { parseBankSms, resolveCategoryId, type ParsedSmsResult, type ParsedTransaction, type SmsPayload } from "./sms-parser";
 import { ACCOUNT_TYPES, type BankAccountRecord, type BankAccountType, type SmsTxnType } from "./sms-shared";
 import { parseInstant } from "./time";
+import { findMatchingSplitExpense } from "./spend-move";
 
 export interface SmsWebhookConfigRow {
   user_id: number;
@@ -38,6 +39,7 @@ export interface SmsIngestLogRow {
   bank_account_id: number | null;
   bank_account_name: string | null;
   personal_expense_id: number | null;
+  split_expense_id: number | null;
   created_at: string;
 }
 
@@ -184,6 +186,8 @@ export interface IngestSmsResult {
   txnType?: SmsTxnType;
   parsed?: ParsedTransaction;
   pairedSelfTransferExpenseId?: number;
+  splitExpenseId?: number;
+  splitDescription?: string;
 }
 
 const CROSS_ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
@@ -322,6 +326,20 @@ export async function ingestSmsForUser(userId: number, payload: SmsPayload, opts
       return { status: "ignored" as const, logId, expenseId: null, ignoreReason: parsed.reason };
     }
 
+    // Already recorded as a split / group expense the user paid? Don't add it to Spending again.
+    if (parsed.txnType === "spend") {
+      const split = await findMatchingSplitExpense(userId, parsed.amountCents, parsed.currency, parsed.istDate);
+      if (split) {
+        const logId = await insertLog({
+          ...base, status: "ignored", reason: "already_in_split", type: "spend", direction: parsed.direction,
+          amount: parsed.amountCents, merchant: parsed.merchant, accountId: parsed.bankAccountId,
+        });
+        await run("UPDATE sms_ingest_logs SET split_expense_id = ? WHERE id = ?", split.id, logId);
+        await touch(userId, sender, "ignored:already_in_split");
+        return { status: "ignored" as const, logId, expenseId: null, ignoreReason: "already_in_split", splitExpenseId: split.id, splitDescription: split.description };
+      }
+    }
+
     let txnType = parsed.txnType;
     const pair = txnType === "refund" ? null : await findOppositeLeg(userId, parsed.amountCents, parsed.bankAccountId, parsed.direction, parsed.receivedAtIso);
     if (pair) txnType = "self_transfer";
@@ -369,7 +387,7 @@ export async function ingestSmsForUser(userId: number, payload: SmsPayload, opts
 export async function listSmsIngestLogs(userId: number, limit = 25): Promise<SmsIngestLogRow[]> {
   return await all<SmsIngestLogRow>(
     `SELECT l.id, l.user_id, l.sender, l.raw_text, l.received_at, l.status, l.ignore_reason, l.parsed_type, l.parsed_amount_cents,
-            l.parsed_merchant, l.bank_account_id, ba.name AS bank_account_name, l.personal_expense_id, l.created_at
+            l.parsed_merchant, l.bank_account_id, ba.name AS bank_account_name, l.personal_expense_id, l.split_expense_id, l.created_at
        FROM sms_ingest_logs l
        LEFT JOIN user_bank_accounts ba ON ba.id = l.bank_account_id
       WHERE l.user_id = ?

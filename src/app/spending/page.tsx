@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AlertTriangle, ChevronLeft, ChevronRight, Plus, Smartphone } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus, Smartphone, Users } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import * as personal from "@/lib/personal";
 import { formatMoney, isCurrency } from "@/lib/money";
@@ -217,38 +217,50 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
                     const c = cats.get(i.categoryId);
                     const method = PAYMENT_METHODS.find((m) => m.value === i.method);
                     return (
-                      <li key={i.key}>
-                        <TapLink
-                          href={i.kind === "personal" ? `/spending/${i.id}` : `/expenses/${i.id}`}
-                          data-testid={`spend-row-${i.kind}`}
-                          className="flex min-h-16 items-center gap-3 px-4 py-3 active:bg-slate-50 data-[pending]:bg-slate-50"
-                        >
-                          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-lg" style={{ background: `${c?.color ?? "#64748b"}1a` }}>{c?.icon ?? "🧮"}</span>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-slate-800">{i.description}</p>
-                            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                              <Badge item={i} />
-                              {i.source === "sms" && (
-                                <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">SMS</span>
-                              )}
-                              {i.needsReview && (
-                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                                  <AlertTriangle size={10} /> Review
+                      <li key={i.key} className="flex items-center">
+                        <div className="min-w-0 flex-1">
+                          <TapLink
+                            href={i.kind === "personal" ? `/spending/${i.id}` : `/expenses/${i.id}`}
+                            data-testid={`spend-row-${i.kind}`}
+                            className="flex min-h-16 items-center gap-3 px-4 py-3 active:bg-slate-50 data-[pending]:bg-slate-50"
+                          >
+                            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-lg" style={{ background: `${c?.color ?? "#64748b"}1a` }}>{c?.icon ?? "🧮"}</span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-semibold text-slate-800">{i.description}</p>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                                <Badge item={i} />
+                                {i.source === "sms" && (
+                                  <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">SMS</span>
+                                )}
+                                {i.needsReview && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                                    <AlertTriangle size={10} /> Review
+                                  </span>
+                                )}
+                                <span className="truncate">
+                                  {c?.name ?? "General"}
+                                  {i.bankAccountName ? ` · ${i.bankAccountName}` : ""}
+                                  {i.groupName ? ` · ${i.groupName}` : ""}
+                                  {method ? ` · ${method.label}` : ""}
                                 </span>
-                              )}
-                              <span className="truncate">
-                                {c?.name ?? "General"}
-                                {i.bankAccountName ? ` · ${i.bankAccountName}` : ""}
-                                {i.groupName ? ` · ${i.groupName}` : ""}
-                                {method ? ` · ${method.label}` : ""}
-                              </span>
-                            </p>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <p className="money text-sm font-bold" style={{ color: i.kind === "personal" ? PERSONAL_COLOR : GROUP_COLOR }}>{formatMoney(i.amount, currency)}</p>
-                            {i.kind !== "personal" && <p className="text-[11px] text-slate-400">your share of {formatMoney(i.fullAmount, currency)}</p>}
-                          </div>
-                        </TapLink>
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right">
+                              <p className="money text-sm font-bold" style={{ color: i.kind === "personal" ? PERSONAL_COLOR : GROUP_COLOR }}>{formatMoney(i.amount, currency)}</p>
+                              {i.kind !== "personal" && <p className="text-[11px] text-slate-400">your share of {formatMoney(i.fullAmount, currency)}</p>}
+                            </div>
+                          </TapLink>
+                        </div>
+                        {i.kind === "personal" && (
+                          <TapLink
+                            href={`/expenses/new?fromPersonal=${i.id}`}
+                            data-testid="move-to-split-row"
+                            aria-label={`Move ${i.description} to split`}
+                            className="mr-3 inline-flex min-h-9 shrink-0 items-center gap-1 rounded-full bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200 active:bg-indigo-100"
+                          >
+                            <Users size={13} /> Split
+                          </TapLink>
+                        )}
                       </li>
                     );
                   })}

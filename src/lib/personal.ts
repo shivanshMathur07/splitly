@@ -43,6 +43,7 @@ export interface PersonalExpenseRow {
   bank_account_id?: number | null;
   raw_merchant?: string | null;
   needs_review?: boolean;
+  moved_to_expense_id?: number | null;
 }
 
 async function validate(input: PersonalInput) {

@@ -260,6 +260,17 @@ ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS needs_review BOOLEAN NOT 
 CREATE INDEX IF NOT EXISTS idx_personal_expenses_user_txn_date ON personal_expenses(user_id, txn_type, date);
 `,
   },
+  {
+    // Additive: links between SMS-tracked personal spends and the split / group expense they moved to
+    // (or were matched against), so duplicates aren't counted twice and SMS retries stay deduplicated.
+    version: 8,
+    name: "move personal spends to split",
+    sql: `
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS moved_to_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL;
+ALTER TABLE sms_ingest_logs ADD COLUMN IF NOT EXISTS split_expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_sms_ingest_logs_split ON sms_ingest_logs(split_expense_id);
+`,
+  },
 ];
 
 // The category catalog (ids, names, icons) lives in ./categories; migration v6 inserts it.

@@ -1,5 +1,8 @@
 "use server";
 
+import { tx } from "@/lib/db";
+import { getMovablePersonal, reconcileAfterSplitCreated } from "@/lib/spend-move";
+
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -233,6 +236,8 @@ export interface ExpensePayload {
   participants: { userId: number; value: number }[];
   payers: { userId: number; paid: number }[];
   seed: number;
+  /** Set when this split expense is created by moving a personal expense ("Move to Split"). */
+  fromPersonalId?: number;
 }
 
 export async function saveExpenseAction(p: ExpensePayload): Promise<FormState> {
@@ -246,7 +251,13 @@ export async function saveExpenseAction(p: ExpensePayload): Promise<FormState> {
       await svc.updateExpense(user.id, p.id, input);
       id = p.id;
     } else {
-      id = await svc.createExpense(user.id, input);
+      const from = p.fromPersonalId && Number.isInteger(p.fromPersonalId) ? p.fromPersonalId : null;
+      if (from && !(await getMovablePersonal(user.id, from))) return { error: "That personal expense is no longer available to move." };
+      id = await tx(async () => {
+        const newId = await svc.createExpense(user.id, input);
+        await reconcileAfterSplitCreated(user.id, newId, from);
+        return newId;
+      });
     }
   } catch (e) {
     return fail(e);
@@ -542,6 +553,8 @@ export async function testSmsAction(_prev: TestSmsState, fd: FormData): Promise<
     const r = await smsSvc.ingestSmsForUser(user.id, { sender, text });
     refreshSms();
     if (r.status === "duplicate") return { status: "duplicate", message: "Duplicate SMS, skipped so it isn't counted twice." };
+    if (r.status === "ignored" && r.ignoreReason === "already_in_split")
+      return { status: "ignored", message: "Already recorded in split expense: " + (r.splitDescription ?? "") + ". Not added to Spending." };
     if (r.status === "ignored") return { status: "ignored", message: "Ignored: " + (r.ignoreReason ?? "not a spend").replace(/_/g, " ") + "." };
     return { status: r.txnType ?? "ingested", message: "Saved to My spending.", fields: r.parsed ? describe(r.parsed) : undefined };
   } catch (e) {

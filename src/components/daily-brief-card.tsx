@@ -162,11 +162,16 @@ export function DailyBriefCard({ brief, today, categories, baseQuery }: Props) {
                     </div>
                     <span className="money shrink-0 font-bold text-teal-700">{money(t.amount)}</span>
                   </div>
+                  <div className="flex items-center gap-2">
                   {t.source === "sms" ? (
                     <QuickCategory key={t.categoryId} id={t.id} value={t.categoryId} label={t.description} categories={categories} />
                   ) : (
                     <p className="text-xs text-slate-500">{t.categoryIcon} {t.categoryName}</p>
                   )}
+                    <Link href={"/expenses/new?fromPersonal=" + t.id} data-testid="brief-move-to-split" className="ml-auto inline-flex min-h-8 shrink-0 items-center rounded-full bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                      Move to Split
+                    </Link>
+                  </div>
                 </li>
               ))}
             </ul>
