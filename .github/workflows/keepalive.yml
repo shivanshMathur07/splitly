@@ -1,0 +1,28 @@
+# NOTE: install as .github/workflows/keepalive.yml. It is stored here because the personal access token used
+# for pushes has no `workflow` scope, so GitHub refuses pushes that touch .github/workflows.
+# Supabase's free plan pauses a project after ~7 days with no activity. One hit a week on /api/health
+# (which runs SELECT 1 against the database) keeps it active. Runs on main only (scheduled workflows
+# always use the default branch); change PROD_URL if the production domain changes.
+name: keepalive
+on:
+  schedule:
+    - cron: "17 3 * * 1,4" # Mon + Thu 03:17 UTC (08:47 IST): twice a week for margin
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      PROD_URL: https://splitly-one-blush.vercel.app
+    steps:
+      - name: Ping /api/health
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' --max-time 45 "$PROD_URL/api/health" || true)
+            echo "attempt $attempt -> HTTP $code"
+            if [ "$code" = "200" ]; then cat /tmp/health.json; echo; exit 0; fi
+            sleep 20
+          done
+          echo "health check failed" >&2
+          exit 1
