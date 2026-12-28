@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { all, closeDb, db, get, run, toPg, tx } from "../src/lib/db";
+import { all, closeDb, db, get, postgresOptions, run, toPg, tx } from "../src/lib/db";
 import { hitRateLimit } from "../src/lib/rate-limit";
 import * as svc from "../src/lib/services";
 import { seedDemo } from "../scripts/seed-data";
@@ -45,6 +45,24 @@ describe("db layer", () => {
   it("stores timestamps in the SQLite-compatible UTC text format", async () => {
     const u = await get<{ created_at: string }>("SELECT created_at FROM users ORDER BY id LIMIT 1");
     expect(u!.created_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  });
+
+  it("configures postgres.js safely for Supavisor/PgBouncer transaction poolers (no pipelining)", () => {
+    const opts = postgresOptions("postgresql://user:pass@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres");
+    expect(opts.prepare).toBe(false);
+    expect(opts.max_pipeline).toBe(1);
+    expect(opts.ssl).toBe("require");
+    expect(opts.query_timeout).toBeGreaterThan(0);
+    expect(opts.connect_timeout).toBeGreaterThan(0);
+
+    const local = postgresOptions("postgresql://user:pass@localhost:5432/postgres");
+    expect(local.ssl).toBeUndefined();
+    expect(local.max_pipeline).toBe(1);
+  });
+
+  it("handles concurrent queries exceeding pool size cleanly", async () => {
+    const rows = await Promise.all(Array.from({ length: 10 }, (_, i) => get<{ n: number }>("SELECT ?::int AS n", i + 1)));
+    expect(rows.map((r) => r!.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 });
 

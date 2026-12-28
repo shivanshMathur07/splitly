@@ -79,21 +79,34 @@ export function sslFor(url: string): "require" | undefined {
   }
 }
 
-async function postgresDriver(url: string): Promise<Driver> {
-  const { default: postgres } = await import("postgres");
-  const sql = postgres(url, {
+/** Pooler-safe postgres.js options (exported so tests can guard against regressions). */
+export function postgresOptions(url: string) {
+  return {
     max: Number(process.env.PG_POOL_MAX || 3),
     idle_timeout: 20,
     connect_timeout: 15,
+    // Cap any single query (including pool queue wait) so a network/DB hiccup fails fast instead of
+    // hanging a serverless instance until the 300s platform timeout.
+    query_timeout: 25,
     ssl: sslFor(url),
     // Pooler-safe: Supabase's Supavisor (port 6543) and Neon's pgbouncer run in *transaction* mode, where a
-    // backend connection is shared between clients. So: no named prepared statements (prepare:false), and the
-    // app never relies on session state (no SET, LISTEN, session advisory locks, temp tables) – only
-    // transaction-scoped features such as pg_advisory_xact_lock inside sql.begin().
+    // backend connection is shared between clients. So:
+    //  - no named prepared statements (prepare: false)
+    //  - no query pipelining on a single socket (max_pipeline: 1): postgres.js defaults to 100, which
+    //    stalls Supavisor's transaction pooler indefinitely whenever >max queries run concurrently
+    //    (e.g. /spending running getSpending + getDailyBrief in parallel), wedging the shared pool.
+    //  - no session state (no SET, LISTEN, session advisory locks, temp tables) – only transaction-scoped
+    //    features such as pg_advisory_xact_lock inside sql.begin().
     prepare: false,
+    max_pipeline: 1,
     onnotice: () => {},
     types: { num: { to: 20, from: [20, 1700], serialize: (x: unknown) => String(x), parse: toNum } },
-  });
+  };
+}
+
+async function postgresDriver(url: string): Promise<Driver> {
+  const { default: postgres } = await import("postgres");
+  const sql = postgres(url, postgresOptions(url));
   const ex = (s: typeof sql): Executor => ({
     query: async (q, params) => Array.from(await s.unsafe(toPg(q), params as never[])) as Row[],
   });
@@ -245,7 +258,12 @@ export async function openDb(): Promise<Driver> {
       "SUPABASE_DATABASE_URL / DATABASE_URL / POSTGRES_URL is not set. On Vercel, add the Neon integration (Storage → Neon) or set DATABASE_URL in Project → Settings → Environment Variables.",
     );
   const d = url ? await postgresDriver(url) : await pgliteDriver(pgliteDir());
-  await migrate(d);
+  try {
+    await migrate(d);
+  } catch (e) {
+    await d.close().catch(() => {});
+    throw e;
+  }
   return d;
 }
 
