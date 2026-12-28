@@ -30,6 +30,7 @@ const FALLBACK: [RegExp, string][] = [
   [/^\/friends/, "Friends"],
   [/^\/activity/, "Activity"],
   [/^\/insights/, "Insights"],
+  [/^\/spending\/sms/, "Auto-track SMS"],
   [/^\/spending\/new/, "Add personal expense"],
   [/^\/spending\/\d+/, "Edit personal expense"],
   [/^\/spending/, "My spending"],

@@ -197,6 +197,69 @@ CREATE INDEX IF NOT EXISTS idx_personal_expenses_user_date ON personal_expenses(
 ${categoryCatalogSql()}
 `,
   },
+  {
+    version: 7,
+    name: "sms spend tracking + daily brief",
+    sql: `
+CREATE TABLE IF NOT EXISTS user_bank_accounts (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  bank_name TEXT NOT NULL,
+  account_type TEXT NOT NULL DEFAULT 'savings' CHECK (account_type IN ('savings', 'credit_card', 'upi', 'wallet')),
+  last4 TEXT,
+  match_keywords TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TEXT NOT NULL DEFAULT utc_now()
+);
+CREATE INDEX IF NOT EXISTS idx_user_bank_accounts_user ON user_bank_accounts(user_id);
+
+CREATE TABLE IF NOT EXISTS sms_webhook_configs (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  daily_brief_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  daily_brief_time TEXT NOT NULL DEFAULT '22:30',
+  last_received_at TEXT,
+  last_sender TEXT,
+  last_status TEXT,
+  last_error TEXT,
+  last_brief_sent_date TEXT,
+  created_at TEXT NOT NULL DEFAULT utc_now(),
+  updated_at TEXT NOT NULL DEFAULT utc_now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sms_webhook_configs_token_hash ON sms_webhook_configs(token_hash);
+
+CREATE TABLE IF NOT EXISTS sms_ingest_logs (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  dedupe_hash TEXT NOT NULL,
+  sender TEXT NOT NULL DEFAULT '',
+  raw_text TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ingested', 'ignored', 'duplicate', 'error')),
+  ignore_reason TEXT,
+  parsed_type TEXT,
+  direction TEXT,
+  parsed_amount_cents INTEGER,
+  parsed_merchant TEXT,
+  bank_account_id INTEGER REFERENCES user_bank_accounts(id) ON DELETE SET NULL,
+  personal_expense_id INTEGER REFERENCES personal_expenses(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT utc_now(),
+  UNIQUE (user_id, dedupe_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_sms_ingest_logs_user_created ON sms_ingest_logs(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_sms_ingest_logs_user_amount ON sms_ingest_logs(user_id, parsed_amount_cents);
+
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'sms'));
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS txn_type TEXT NOT NULL DEFAULT 'spend' CHECK (txn_type IN ('spend', 'refund', 'self_transfer'));
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS bank_account_id INTEGER REFERENCES user_bank_accounts(id) ON DELETE SET NULL;
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS raw_merchant TEXT;
+ALTER TABLE personal_expenses ADD COLUMN IF NOT EXISTS needs_review BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_personal_expenses_user_txn_date ON personal_expenses(user_id, txn_type, date);
+`,
+  },
 ];
 
 // The category catalog (ids, names, icons) lives in ./categories; migration v6 inserts it.

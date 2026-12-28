@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Plus, Smartphone } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import * as personal from "@/lib/personal";
 import { formatMoney, isCurrency } from "@/lib/money";
-import { addMonths, currentMonthIST, formatDayIST, formatMonth, monthOrCurrent } from "@/lib/time";
+import { addMonths, currentMonthIST, formatDayIST, formatMonth, monthOrCurrent, todayIST } from "@/lib/time";
+import { getDailyBrief } from "@/lib/daily-brief";
+import { DailyBriefCard } from "@/components/daily-brief-card";
 import { CategoryChart } from "@/components/charts";
 import { SpendByCategoryChart, SpendTrendChart, GROUP_COLOR, PERSONAL_COLOR } from "@/components/spending-charts";
 import { Empty } from "@/components/ui";
@@ -33,7 +35,12 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
   const [currencies, categories] = await Promise.all([personal.spendingCurrencies(user.id, user.default_currency), svc.listCategories()]);
   const currency = sp.currency && isCurrency(sp.currency) ? sp.currency : user.default_currency;
   const show: Show = sp.show === "personal" || sp.show === "group" ? sp.show : "all";
-  const data = await personal.getSpending(user.id, month, currency);
+  const today = todayIST();
+  const briefDate = sp.briefDate && /^\d{4}-\d{2}-\d{2}$/.test(sp.briefDate) && !Number.isNaN(Date.parse(sp.briefDate)) && sp.briefDate <= today ? sp.briefDate : today;
+  const [data, brief] = await Promise.all([
+    personal.getSpending(user.id, month, currency),
+    getDailyBrief(user.id, briefDate, currency),
+  ]);
   const cats = new Map(categories.map((c) => [c.id, c]));
 
   const href = (extra: Record<string, string | null>) => {
@@ -61,13 +68,22 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
           <h1 className="h1">My spending</h1>
           <p className="muted">Your personal spends plus your share of group expenses.</p>
         </div>
-        <TapLink
-          href="/spending/new"
-          data-testid="add-personal"
-          className="btn shrink-0 active:scale-95 data-[pending]:bg-brand-700 max-md:hidden"
-        >
-          <Plus size={16} /> Personal expense
-        </TapLink>
+        <div className="flex shrink-0 items-center gap-2">
+          <TapLink
+            href="/spending/sms"
+            data-testid="auto-track-sms-btn"
+            className="btn-secondary shrink-0 active:scale-95"
+          >
+            <Smartphone size={15} /> <span className="max-sm:hidden">Auto-track SMS</span><span className="sm:hidden">SMS</span>
+          </TapLink>
+          <TapLink
+            href="/spending/new"
+            data-testid="add-personal"
+            className="btn shrink-0 active:scale-95 data-[pending]:bg-brand-700 max-md:hidden"
+          >
+            <Plus size={16} /> Personal expense
+          </TapLink>
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-2" data-testid="month-switcher">
@@ -115,10 +131,26 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
             <p className="text-xs text-slate-500">your share of {data.groupCount} bill{data.groupCount === 1 ? "" : "s"}</p>
           </div>
         </div>
+        {(data.refundsCount > 0 || data.selfTransfersCount > 0) && (
+          <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600 space-y-1">
+            {data.refundsCount > 0 && (
+              <p className="text-emerald-700">
+                💚 <b>Refunds / cashbacks:</b> {data.refundsCount} totalling <span className="money font-semibold">{formatMoney(data.refundsTotal, currency)}</span> (excluded from net spend)
+              </p>
+            )}
+            {data.selfTransfersCount > 0 && (
+              <p>
+                🔄 <b>Self-transfers:</b> {data.selfTransfersCount} totalling <span className="money font-semibold">{formatMoney(data.selfTransfersTotal, currency)}</span> (excluded from net spend)
+              </p>
+            )}
+          </div>
+        )}
         <p className="text-xs text-slate-500">
-          A group or friend expense counts only for <b>your share</b> of it, not the full bill. Settle-up payments aren&apos;t spending, so they&apos;re left out.
+          A group or friend expense counts only for <b>your share</b> of it, not the full bill. Settle-up payments and self-transfers aren&apos;t spending, so they&apos;re left out.
         </p>
       </section>
+
+      <DailyBriefCard brief={brief} today={today} categories={categories} baseQuery={href({}).split("?")[1]} />
 
       {data.count === 0 ? (
         <Empty
@@ -194,9 +226,22 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
                           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-lg" style={{ background: `${c?.color ?? "#64748b"}1a` }}>{c?.icon ?? "🧮"}</span>
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-semibold text-slate-800">{i.description}</p>
-                            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                               <Badge item={i} />
-                              <span className="truncate">{c?.name ?? "General"}{i.groupName ? ` · ${i.groupName}` : ""}{method ? ` · ${method.label}` : ""}</span>
+                              {i.source === "sms" && (
+                                <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">SMS</span>
+                              )}
+                              {i.needsReview && (
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                                  <AlertTriangle size={10} /> Review
+                                </span>
+                              )}
+                              <span className="truncate">
+                                {c?.name ?? "General"}
+                                {i.bankAccountName ? ` · ${i.bankAccountName}` : ""}
+                                {i.groupName ? ` · ${i.groupName}` : ""}
+                                {method ? ` · ${method.label}` : ""}
+                              </span>
                             </p>
                           </div>
                           <div className="shrink-0 text-right">
@@ -212,6 +257,30 @@ export default async function SpendingPage({ searchParams }: { searchParams: Pro
             ))}
           </section>
         </>
+      )}
+
+      {data.nonSpendItems.length > 0 && (
+        <details className="card text-sm" data-testid="non-spend-list">
+          <summary className="cursor-pointer font-semibold text-slate-700">Refunds &amp; self-transfers in {formatMonth(month)} ({data.nonSpendItems.length})</summary>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {data.nonSpendItems.map((i) => (
+              <li key={i.key}>
+                <TapLink href={`/spending/${i.id}`} className="flex items-center justify-between gap-3 py-2.5 active:bg-slate-50">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-slate-800">{i.description}</span>
+                    <span className="text-xs text-slate-500">
+                      <span className={`mr-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${i.txnType === "refund" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+                        {i.txnType === "refund" ? "Refund" : "Self-transfer"}
+                      </span>
+                      {formatDayIST(i.date)}{i.bankAccountName ? ` · ${i.bankAccountName}` : ""}
+                    </span>
+                  </span>
+                  <span className="money shrink-0 font-semibold text-slate-600">{formatMoney(i.amount, currency)}</span>
+                </TapLink>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

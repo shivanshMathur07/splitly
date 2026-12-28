@@ -160,7 +160,7 @@ export function BottomTabBar() {
   );
 }
 
-const FAB_HIDDEN = [/^\/spending\/(new|\d+)/, /^\/expenses\/new/, /^\/expenses\/\d+\/edit/, /^\/profile/, /^\/welcome/, /^\/login/, /^\/dev/];
+const FAB_HIDDEN = [/^\/spending\/(new|sms|\d+)/, /^\/expenses\/new/, /^\/expenses\/\d+\/edit/, /^\/profile/, /^\/welcome/, /^\/login/, /^\/dev/];
 
 /** Mobile floating "Add expense" button that sits above the tab bar. */
 export function AddExpenseFab() {

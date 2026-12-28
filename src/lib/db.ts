@@ -140,6 +140,9 @@ const UNLOCKED_TABLES_SQL = `SELECT COUNT(*) AS n FROM pg_class c JOIN pg_namesp
   WHERE ns.nspname = 'public' AND c.relkind IN ('r','p') AND NOT c.relrowsecurity
   AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`;
 
+/** Tables added by later migrations that must always end up behind row level security on Supabase. */
+export const RLS_LOCKED_TABLES = ["user_bank_accounts", "sms_webhook_configs", "sms_ingest_logs"] as const;
+
 async function lockDownPublicSchema(d: Executor): Promise<number> {
   const tables = await d.query(
     `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
@@ -147,7 +150,16 @@ async function lockDownPublicSchema(d: Executor): Promise<number> {
      AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`,
     [],
   );
-  for (const t of tables) await d.query(`ALTER TABLE public."${String(t.name).replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`, []);
+  const names = new Set(tables.map((t) => String(t.name)));
+  if (names.size) {
+    const listed = await d.query(
+      `SELECT c.relname AS name FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+        WHERE ns.nspname = 'public' AND c.relname IN (${RLS_LOCKED_TABLES.map((t) => "'" + t + "'").join(", ")})`,
+      [],
+    );
+    for (const t of listed) names.add(String(t.name));
+  }
+  for (const name of names) await d.query(`ALTER TABLE public."${name.replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`, []);
   if (tables.length) {
     for (const stmt of [
       "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated",

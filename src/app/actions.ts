@@ -7,8 +7,12 @@ import { appUrl, checkLoginRateLimit, createMagicLink, destroySession, getCurren
 import { notifyPayments } from "@/lib/payment-mail";
 import { hitRateLimit } from "@/lib/rate-limit";
 import { devMailboxEnabled, linkEmail, MailNotConfiguredError, sendMail } from "@/lib/mail";
-import { parseAmount } from "@/lib/money";
+import { formatMoney, parseAmount } from "@/lib/money";
 import * as personal from "@/lib/personal";
+import * as smsSvc from "@/lib/sms-service";
+import * as dailyBrief from "@/lib/daily-brief";
+import type { BankAccountType } from "@/lib/sms-shared";
+import { todayIST } from "@/lib/time";
 import * as svc from "@/lib/services";
 import type { SplitType } from "@/lib/split";
 
@@ -402,3 +406,161 @@ export async function clearMailboxAction() {
   revalidatePath("/dev/mailbox");
 }
 
+// ───────── SMS spend tracking & daily brief ─────────
+
+const refreshSms = () => {
+  revalidatePath("/spending");
+  revalidatePath("/spending/sms");
+  revalidatePath("/profile");
+};
+
+export async function quickUpdatePersonalCategoryAction(fd: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = num(fd, "id");
+  const categoryId = num(fd, "categoryId");
+  if (!Number.isInteger(id) || !Number.isInteger(categoryId)) return;
+  await personal.quickUpdatePersonalCategory(user.id, id, categoryId);
+  revalidatePath("/spending");
+  revalidatePath("/spending/" + id);
+}
+
+export async function updatePersonalTxnMetaAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  try {
+    const id = num(fd, "id");
+    const acc = str(fd, "bank_account_id");
+    await personal.updatePersonalTxnMeta(user.id, id, str(fd, "txn_type"), acc ? Number(acc) : null);
+    revalidatePath("/spending");
+    revalidatePath("/spending/" + id);
+    return { message: "Saved." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+const bankInput = (fd: FormData): smsSvc.BankAccountInput => ({
+  name: str(fd, "name"),
+  bank_name: str(fd, "bank_name"),
+  account_type: (str(fd, "account_type") || "savings") as BankAccountType,
+  last4: str(fd, "last4") || null,
+  match_keywords: str(fd, "match_keywords"),
+});
+
+export async function createBankAccountAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  try {
+    await smsSvc.createBankAccount(user.id, bankInput(fd));
+    refreshSms();
+    return { message: "Account added." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function updateBankAccountAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  try {
+    await smsSvc.updateBankAccount(user.id, num(fd, "id"), { ...bankInput(fd), is_active: fd.get("is_active") === "on" });
+    refreshSms();
+    return { message: "Account updated." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function deleteBankAccountAction(fd: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = num(fd, "id");
+  if (!Number.isInteger(id)) return;
+  await smsSvc.deleteBankAccount(user.id, id);
+  refreshSms();
+}
+
+export interface WebhookTokenState extends FormState {
+  plainToken?: string;
+}
+
+export async function generateWebhookTokenAction(): Promise<WebhookTokenState> {
+  const user = await requireUser();
+  try {
+    const { plainToken } = await smsSvc.generateOrRotateWebhookToken(user.id);
+    refreshSms();
+    return { message: "New token generated. Copy it now, it won't be shown again.", plainToken };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function setWebhookEnabledAction(fd: FormData): Promise<void> {
+  const user = await requireUser();
+  await smsSvc.updateWebhookSettings(user.id, { enabled: str(fd, "enabled") === "1" });
+  refreshSms();
+}
+
+export async function updateDailyBriefSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  try {
+    await smsSvc.updateWebhookSettings(user.id, {
+      dailyBriefEnabled: fd.get("daily_brief_enabled") === "on",
+      dailyBriefTime: str(fd, "daily_brief_time") || "22:30",
+    });
+    refreshSms();
+    return { message: "Daily brief settings saved." };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export interface TestSmsState extends FormState {
+  status?: string;
+  fields?: [string, string][];
+}
+
+export async function testSmsAction(_prev: TestSmsState, fd: FormData): Promise<TestSmsState> {
+  const user = await requireUser();
+  const sender = str(fd, "sender");
+  const text = str(fd, "text");
+  if (!text) return { error: "Paste an SMS message to test." };
+  const ingest = str(fd, "mode") === "ingest";
+  try {
+    const categories = await svc.listCategories();
+    const catName = (id: number) => categories.find((c) => c.id === id)?.name ?? "General";
+    const describe = (p: NonNullable<smsSvc.IngestSmsResult["parsed"]>): [string, string][] => [
+      ["Type", p.txnType.replace("_", " ")],
+      ["Amount", formatMoney(p.amountCents, "INR")],
+      ["Merchant", p.merchant],
+      ["Account", p.bankAccountName ?? "No matching account"],
+      ["Category", catName(p.categoryId)],
+      ["Date", p.istDate],
+      ...(p.needsReview ? ([["Flag", "Needs review"]] as [string, string][]) : []),
+    ];
+    if (!ingest) {
+      const p = await smsSvc.previewSms(user.id, { sender, text });
+      if (p.kind === "ignored") return { status: "ignored", message: "Would be ignored: " + p.reason.replace(/_/g, " ") + "." };
+      return { status: p.txnType, message: "Parsed (nothing saved).", fields: describe(p) };
+    }
+    const r = await smsSvc.ingestSmsForUser(user.id, { sender, text });
+    refreshSms();
+    if (r.status === "duplicate") return { status: "duplicate", message: "Duplicate SMS, skipped so it isn't counted twice." };
+    if (r.status === "ignored") return { status: "ignored", message: "Ignored: " + (r.ignoreReason ?? "not a spend").replace(/_/g, " ") + "." };
+    return { status: r.txnType ?? "ingested", message: "Saved to My spending.", fields: r.parsed ? describe(r.parsed) : undefined };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function sendTodayBriefEmailAction(_prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const raw = str(fd, "date");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : todayIST();
+  if (await hitRateLimit("daily-brief-manual", String(user.id), { max: 5, windowSeconds: 3600 }))
+    return { error: "Too many brief emails. Try again in an hour." };
+  try {
+    const res = await dailyBrief.sendDailyBriefEmail(user.id, date, await appUrl());
+    if (!res.sent) return { message: "No spends recorded for that day, so no email was sent." };
+    return { message: "Daily brief emailed to " + user.email + ".", devMailbox: devMailboxEnabled() };
+  } catch (e) {
+    if (e instanceof MailNotConfiguredError) return { error: "Email isn't set up on this server yet." };
+    return fail(e);
+  }
+}

@@ -38,6 +38,11 @@ export interface PersonalExpenseRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  source?: string;
+  txn_type?: string;
+  bank_account_id?: number | null;
+  raw_merchant?: string | null;
+  needs_review?: boolean;
 }
 
 async function validate(input: PersonalInput) {
@@ -73,9 +78,35 @@ export async function updatePersonalExpense(userId: number, id: number, input: P
   if (!cur || cur.deleted_at) throw new SplitError("Expense not found");
   const v = await validate(input);
   await run(
-    `UPDATE personal_expenses SET description = ?, amount_cents = ?, currency = ?, date = ?, category_id = ?, notes = ?, payment_method = ?, updated_at = utc_now()
+    `UPDATE personal_expenses SET description = ?, amount_cents = ?, currency = ?, date = ?, category_id = ?, notes = ?, payment_method = ?, needs_review = FALSE, updated_at = utc_now()
      WHERE id = ? AND user_id = ?`,
     v.description, input.amount, input.currency, input.date, v.categoryId, v.notes, v.method, id, userId,
+  );
+}
+
+/** Quick inline category update (used on SMS auto-tracked spends in /spending & Daily Brief). */
+export async function quickUpdatePersonalCategory(userId: number, id: number, categoryId: number): Promise<void> {
+  const cur = await getPersonalExpense(userId, id);
+  if (!cur || cur.deleted_at) throw new SplitError("Expense not found");
+  const validCat = categoryId !== GENERAL_CATEGORY_ID && (await get("SELECT 1 AS ok FROM categories WHERE id = ?", categoryId)) ? categoryId : GENERAL_CATEGORY_ID;
+  await run(
+    "UPDATE personal_expenses SET category_id = ?, needs_review = FALSE, updated_at = utc_now() WHERE id = ? AND user_id = ?",
+    validCat,
+    id,
+    userId,
+  );
+}
+
+/** Correct how an SMS transaction is counted (spend / refund / self-transfer) and which account it belongs to. */
+export async function updatePersonalTxnMeta(userId: number, id: number, txnType: string, bankAccountId: number | null): Promise<void> {
+  if (!["spend", "refund", "self_transfer"].includes(txnType)) throw new SplitError("Unknown transaction type");
+  const cur = await getPersonalExpense(userId, id);
+  if (!cur || cur.deleted_at) throw new SplitError("Expense not found");
+  if (bankAccountId !== null && !(await get("SELECT 1 AS ok FROM user_bank_accounts WHERE id = ? AND user_id = ?", bankAccountId, userId)))
+    throw new SplitError("Bank account not found");
+  await run(
+    "UPDATE personal_expenses SET txn_type = ?, bank_account_id = ?, needs_review = FALSE, updated_at = utc_now() WHERE id = ? AND user_id = ?",
+    txnType, bankAccountId, id, userId,
   );
 }
 
@@ -116,10 +147,14 @@ export interface SpendItem {
   groupId: number | null;
   groupName: string | null;
   method: string | null;
+  source?: "manual" | "sms";
+  txnType?: "spend" | "refund" | "self_transfer";
+  bankAccountName?: string | null;
+  needsReview?: boolean;
 }
 
 export interface SpendRaw {
-  personal: { id: number; description: string; amount_cents: number; date: string; category_id: number | null; payment_method: string | null }[];
+  personal: { id: number; description: string; amount_cents: number; date: string; category_id: number | null; payment_method: string | null; source?: string | null; txn_type?: string | null; bank_account_id?: number | null; bank_account_name?: string | null; needs_review?: boolean | null }[];
   shared: { id: number; description: string; amount_cents: number; date: string; category_id: number | null; group_id: number | null; group_name: string | null; owed_cents: number }[];
 }
 
@@ -151,6 +186,11 @@ export interface SpendingSummary {
   bySubcategory: SubcategorySpend[];
   byMonth: MonthSpend[]; // last 6 months ending at `month`, oldest first (zero months included)
   byDay: { date: string; total: number }[];
+  refundsTotal: number;
+  refundsCount: number;
+  selfTransfersTotal: number;
+  selfTransfersCount: number;
+  nonSpendItems: SpendItem[];
 }
 
 /** Pure: turn raw rows (a 6-month window) into the month's summary. Exported for tests. */
@@ -164,11 +204,34 @@ export function summarizeSpending(raw: SpendRaw, categories: CategoryRow[], mont
     return c.parent_id ? (cats.get(c.parent_id) ?? c) : c;
   };
 
+  const mappedPersonal = raw.personal.map<SpendItem>((r) => ({
+    key: `p${r.id}`,
+    kind: "personal",
+    id: r.id,
+    description: r.description,
+    date: r.date,
+    amount: r.amount_cents,
+    fullAmount: r.amount_cents,
+    categoryId: catOf(r.category_id).id,
+    groupId: null,
+    groupName: null,
+    method: r.payment_method,
+    source: r.source === "sms" ? "sms" : "manual",
+    txnType: r.txn_type === "refund" ? "refund" : r.txn_type === "self_transfer" ? "self_transfer" : "spend",
+    bankAccountName: r.bank_account_name ?? null,
+    needsReview: Boolean(r.needs_review),
+  }));
+
+  const nonSpendItems = mappedPersonal
+    .filter((i) => i.txnType !== "spend" && i.date >= from && i.date <= to)
+    .sort((a, b) => (a.date === b.date ? (a.key < b.key ? 1 : -1) : a.date < b.date ? 1 : -1));
+  const refundsTotal = nonSpendItems.filter((i) => i.txnType === "refund").reduce((s, i) => s + i.amount, 0);
+  const refundsCount = nonSpendItems.filter((i) => i.txnType === "refund").length;
+  const selfTransfersTotal = nonSpendItems.filter((i) => i.txnType === "self_transfer").reduce((s, i) => s + i.amount, 0);
+  const selfTransfersCount = nonSpendItems.filter((i) => i.txnType === "self_transfer").length;
+
   const all: SpendItem[] = [
-    ...raw.personal.map<SpendItem>((r) => ({
-      key: `p${r.id}`, kind: "personal", id: r.id, description: r.description, date: r.date, amount: r.amount_cents, fullAmount: r.amount_cents,
-      categoryId: catOf(r.category_id).id, groupId: null, groupName: null, method: r.payment_method,
-    })),
+    ...mappedPersonal.filter((i) => i.txnType === "spend"),
     ...raw.shared.map<SpendItem>((r) => ({
       key: `e${r.id}`, kind: r.group_id === null ? "friend" : "group", id: r.id, description: r.description, date: r.date, amount: r.owed_cents,
       fullAmount: r.amount_cents, categoryId: catOf(r.category_id).id, groupId: r.group_id, groupName: r.group_name, method: null,
@@ -218,6 +281,11 @@ export function summarizeSpending(raw: SpendRaw, categories: CategoryRow[], mont
     bySubcategory: [...bySub.values()].sort((a, b) => b.total - a.total),
     byMonth: months,
     byDay: [...byDay.entries()].map(([date, total]) => ({ date, total })).sort((a, b) => (a.date < b.date ? -1 : 1)),
+    refundsTotal,
+    refundsCount,
+    selfTransfersTotal,
+    selfTransfersCount,
+    nonSpendItems,
   };
 }
 
@@ -227,8 +295,11 @@ export async function getSpending(userId: number, month: string, currency: strin
   const winTo = monthRange(month).to;
   const [personal, shared, categories] = await Promise.all([
     all<SpendRaw["personal"][number]>(
-      `SELECT id, description, amount_cents, date, category_id, payment_method FROM personal_expenses
-        WHERE user_id = ? AND deleted_at IS NULL AND currency = ? AND date >= ? AND date <= ?`,
+      `SELECT pe.id, pe.description, pe.amount_cents, pe.date, pe.category_id, pe.payment_method,
+              pe.source, pe.txn_type, pe.bank_account_id, ba.name AS bank_account_name, pe.needs_review
+         FROM personal_expenses pe
+         LEFT JOIN user_bank_accounts ba ON ba.id = pe.bank_account_id
+        WHERE pe.user_id = ? AND pe.deleted_at IS NULL AND pe.currency = ? AND pe.date >= ? AND pe.date <= ?`,
       userId, currency, winFrom, winTo,
     ),
     all<SpendRaw["shared"][number]>(

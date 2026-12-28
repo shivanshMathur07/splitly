@@ -7,13 +7,15 @@ import { PersonalExpenseForm } from "@/components/personal-form";
 import { TapLink } from "@/components/shell/tap-link";
 import { centsToInput } from "@/lib/money";
 import { monthOrCurrent } from "@/lib/time";
+import { listBankAccounts } from "@/lib/sms-service";
+import { SmsTxnMeta } from "@/components/sms-txn-meta";
 
 export default async function EditPersonalExpensePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   const { id } = await params;
   const e = Number.isInteger(Number(id)) ? await personal.getPersonalExpense(user.id, Number(id)) : undefined;
   if (!e) notFound();
-  const categories = await svc.listCategories();
+  const [categories, accounts] = await Promise.all([svc.listCategories(), e.source === "sms" ? listBankAccounts(user.id) : Promise.resolve([])]);
   const back = `/spending?month=${monthOrCurrent(e.date.slice(0, 7))}&currency=${e.currency}`;
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -55,6 +57,9 @@ export default async function EditPersonalExpensePage({ params }: { params: Prom
           </>
         )}
       </div>
+      {e.source === "sms" && !e.deleted_at && (
+        <SmsTxnMeta id={e.id} txnType={e.txn_type ?? "spend"} bankAccountId={e.bank_account_id ?? null} rawMerchant={e.raw_merchant ?? null} accounts={accounts} />
+      )}
     </div>
   );
 }
