@@ -2,6 +2,7 @@ import { Smartphone } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { ProfileForm } from "@/components/profile-form";
 import { InstallCard } from "@/components/install-card";
+import { PushSettingsCard } from "@/components/push-settings-card";
 import { TapLink } from "@/components/shell/tap-link";
 import { getWebhookConfig, listBankAccounts } from "@/lib/sms-service";
 import * as svc from "@/lib/services";
@@ -34,6 +35,7 @@ export default async function ProfilePage() {
         <p className="muted">Log spends automatically from bank SMS alerts and get a daily spend brief.</p>
         <TapLink href="/spending/sms" className="btn-secondary w-full">Set up SMS tracking</TapLink>
       </section>
+      <PushSettingsCard compact />
       <InstallCard />
     </>
   );

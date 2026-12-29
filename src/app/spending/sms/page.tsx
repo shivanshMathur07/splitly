@@ -4,6 +4,7 @@ import { listBankAccounts, listSmsIngestLogs, getWebhookConfig, publicConfig } f
 import { todayIST } from "@/lib/time";
 import { TapLink } from "@/components/shell/tap-link";
 import { SmsSettingsClient } from "@/components/sms-settings-client";
+import { PushSettingsCard } from "@/components/push-settings-card";
 
 export default async function SmsSpendSettingsPage() {
   const user = await requireUser();
@@ -42,6 +43,8 @@ export default async function SmsSpendSettingsPage() {
         webhookUrl={webhookUrl}
         userEmail={user.email}
       />
+
+      <PushSettingsCard />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runScheduledDailyBriefs } from "../../../../lib/daily-brief";
+import { runScheduledDailyBriefPushes, type ScheduledPushSummary } from "../../../../lib/push";
 import { safeEqual } from "../../../../lib/sms-service";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,15 @@ async function handle(req: Request) {
   if (!isAuthorized(req)) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   try {
     const summary = await runScheduledDailyBriefs(new Date());
-    return NextResponse.json({ ok: true, ...summary }, { headers: { "Cache-Control": "no-store" } });
+    // Push reminder runs independently of the email brief (separate toggle and separate sent-date).
+    let push: ScheduledPushSummary = { pushChecked: 0, pushSent: 0, pushSkippedNoSpends: 0, pushErrors: [] };
+    try {
+      push = await runScheduledDailyBriefPushes(new Date());
+    } catch (e) {
+      console.error("[splitly] daily brief push run failed", e);
+      push.pushErrors.push("push run failed");
+    }
+    return NextResponse.json({ ok: true, ...summary, ...push }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[splitly] daily brief cron failed", e);
     return NextResponse.json({ ok: false, error: "Daily brief run failed" }, { status: 500 });

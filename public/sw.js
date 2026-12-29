@@ -140,3 +140,81 @@ async function trim(cache, max) {
   const keys = await cache.keys();
   for (let i = 0; i < keys.length - max; i++) await cache.delete(keys[i]);
 }
+
+// ───────── Web Push notifications ─────────
+// Payloads are JSON { title, body, url, tag } sent by the server (src/lib/push.ts). Anything malformed
+// falls back to a generic Splitly notification so the browser never shows its own "site updated" notice.
+
+/** Only allow same-origin paths, so a notification can never redirect somewhere else. */
+function safeNotificationPath(raw) {
+  if (typeof raw !== "string" || !raw) return "/spending";
+  try {
+    const u = new URL(raw, self.location.origin);
+    if (u.origin !== self.location.origin) return "/spending";
+    const path = u.pathname + u.search + u.hash;
+    if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) return "/spending";
+    return path;
+  } catch {
+    return "/spending";
+  }
+}
+
+function localAsset(raw, fallback) {
+  return typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : fallback;
+}
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") data = parsed;
+    } catch {
+      try {
+        data = { body: event.data.text() };
+      } catch {
+        data = {};
+      }
+    }
+  }
+  const title = typeof data.title === "string" && data.title.trim() ? data.title : "Splitly";
+  const options = {
+    body: typeof data.body === "string" ? data.body : "",
+    icon: localAsset(data.icon, "/icons/icon-192.png"),
+    badge: localAsset(data.badge, "/icons/icon-maskable-192.png"),
+    data: { url: safeNotificationPath(data.url) },
+  };
+  if (typeof data.tag === "string" && data.tag) options.tag = data.tag;
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = safeNotificationPath(event.notification.data && event.notification.data.url);
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of windows) {
+        let sameOrigin = false;
+        try {
+          sameOrigin = new URL(client.url).origin === self.location.origin;
+        } catch {
+          sameOrigin = false;
+        }
+        if (!sameOrigin) continue;
+        try {
+          if ("navigate" in client) {
+            const navigated = await client.navigate(target);
+            await (navigated || client).focus();
+          } else {
+            await client.focus();
+          }
+          return;
+        } catch {
+          /* try the next window, else open a new one */
+        }
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});

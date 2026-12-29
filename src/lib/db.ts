@@ -154,7 +154,7 @@ const UNLOCKED_TABLES_SQL = `SELECT COUNT(*) AS n FROM pg_class c JOIN pg_namesp
   AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon')`;
 
 /** Tables added by later migrations that must always end up behind row level security on Supabase. */
-export const RLS_LOCKED_TABLES = ["user_bank_accounts", "sms_webhook_configs", "sms_ingest_logs"] as const;
+export const RLS_LOCKED_TABLES = ["user_bank_accounts", "sms_webhook_configs", "sms_ingest_logs", "push_subscriptions"] as const;
 
 async function lockDownPublicSchema(d: Executor): Promise<number> {
   const tables = await d.query(

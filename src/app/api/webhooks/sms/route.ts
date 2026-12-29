@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { hitRateLimit } from "../../../../lib/rate-limit";
 import { authenticateWebhookBearer, ingestSmsForUser, recordWebhookError } from "../../../../lib/sms-service";
+import { scheduleSmsParsedPush } from "../../../../lib/push-schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,7 @@ export async function POST(req: Request) {
 
   try {
     const r = await ingestSmsForUser(auth.userId, { sender, text, received_at });
+    scheduleSmsParsedPush(auth.userId, r);
     const p = r.parsed;
     return json({
       ok: true,

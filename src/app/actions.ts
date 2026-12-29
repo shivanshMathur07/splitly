@@ -13,6 +13,7 @@ import { devMailboxEnabled, linkEmail, MailNotConfiguredError, sendMail } from "
 import { formatMoney, parseAmount } from "@/lib/money";
 import * as personal from "@/lib/personal";
 import * as smsSvc from "@/lib/sms-service";
+import { scheduleSmsParsedPush } from "@/lib/push-schedule";
 import * as dailyBrief from "@/lib/daily-brief";
 import type { BankAccountType } from "@/lib/sms-shared";
 import { todayIST } from "@/lib/time";
@@ -551,6 +552,7 @@ export async function testSmsAction(_prev: TestSmsState, fd: FormData): Promise<
       return { status: p.txnType, message: "Parsed (nothing saved).", fields: describe(p) };
     }
     const r = await smsSvc.ingestSmsForUser(user.id, { sender, text });
+    scheduleSmsParsedPush(user.id, r);
     refreshSms();
     if (r.status === "duplicate") return { status: "duplicate", message: "Duplicate SMS, skipped so it isn't counted twice." };
     if (r.status === "ignored" && r.ignoreReason === "already_in_split")

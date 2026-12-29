@@ -271,6 +271,29 @@ ALTER TABLE sms_ingest_logs ADD COLUMN IF NOT EXISTS split_expense_id INTEGER RE
 CREATE INDEX IF NOT EXISTS idx_sms_ingest_logs_split ON sms_ingest_logs(split_expense_id);
 `,
   },
+  {
+    // Additive: Web Push (VAPID) subscriptions per device, plus independent push toggles for the Daily Brief
+    // reminder and instant SMS alerts. Push delivery is tracked separately from the email brief.
+    version: 9,
+    name: "pwa web push notifications",
+    sql: `
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TEXT NOT NULL DEFAULT utc_now(),
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id);
+
+ALTER TABLE sms_webhook_configs ADD COLUMN IF NOT EXISTS push_daily_brief_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE sms_webhook_configs ADD COLUMN IF NOT EXISTS push_sms_alert_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE sms_webhook_configs ADD COLUMN IF NOT EXISTS last_push_brief_sent_date TEXT;
+`,
+  },
 ];
 
 // The category catalog (ids, names, icons) lives in ./categories; migration v6 inserts it.
