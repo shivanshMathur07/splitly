@@ -1,0 +1,48 @@
+# NOTE: install as .github/workflows/daily-brief.yml in the GitHub web UI. It is stored here because the
+# personal access token used for pushes has no `workflow` scope, so GitHub refuses pushes that touch .github/workflows.
+#
+# One-time setup:
+#   1. Pick a long random secret (e.g. `openssl rand -hex 32`).
+#   2. Vercel -> splitly -> Settings -> Environment Variables: add CRON_SECRET (Production) and redeploy.
+#   3. GitHub -> splitly -> Settings -> Secrets and variables -> Actions: add the same value as CRON_SECRET.
+#   4. Create .github/workflows/daily-brief.yml with this content and press "Run workflow" once.
+#
+# Each run calls /api/cron/daily-brief, which emails every opted-in user whose chosen IST time has passed
+# today and who hasn't had today's brief yet. Users with no real spends that day are skipped.
+# Schedule is in UTC: every 30 minutes in the IST evening and hourly for the rest of the day.
+# GitHub may start scheduled runs a few minutes late.
+name: daily-brief
+on:
+  schedule:
+    - cron: "0,30 12-18 * * *" # 17:30 IST to midnight, every 30 minutes
+    - cron: "7 0-11,19-23 * * *" # hourly otherwise
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: daily-brief
+  cancel-in-progress: false
+jobs:
+  send-briefs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      PROD_URL: https://splitly-one-blush.vercel.app
+    steps:
+      - name: Trigger /api/cron/daily-brief
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET is not set in GitHub Actions secrets" >&2
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /tmp/brief.json -w '%{http_code}' --max-time 45 -X POST \
+              -H "Authorization: Bearer $CRON_SECRET" "$PROD_URL/api/cron/daily-brief" || true)
+            echo "attempt $attempt -> HTTP $code"
+            if [ "$code" = "200" ]; then cat /tmp/brief.json; echo; exit 0; fi
+            if [ "$code" = "401" ]; then echo "CRON_SECRET does not match Vercel" >&2; exit 1; fi
+            sleep 20
+          done
+          echo "daily brief trigger failed" >&2
+          exit 1
